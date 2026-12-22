@@ -89,6 +89,12 @@ export function date(iso) {
   return p ? `${MONTHS[p[1] - 1]} ${p[2]}, ${p[0]}` : '–'
 }
 
+// humanDates rewrites every YYYY-MM-DD inside a sentence the way date()
+// writes it. The server's alerts carry their dates in that form.
+export function humanDates(text) {
+  return String(text ?? '').replace(/\b\d{4}-\d{2}-\d{2}\b/g, (iso) => date(iso))
+}
+
 // shortDate leaves the year off: Jan 4.
 export function shortDate(iso) {
   const p = parts(iso)

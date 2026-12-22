@@ -53,6 +53,15 @@ test('dates do not depend on the time zone', () => {
   assert.equal(f.today(new Date(2026, 11, 22, 23, 59)), '2026-12-22')
 })
 
+test('humanDates', () => {
+  assert.equal(
+    f.humanDates('The 2027-09-30 month-end keeps CPIGuided. Nothing to trade at the 2027-10-01 open.'),
+    'The Sep 30, 2027 month-end keeps CPIGuided. Nothing to trade at the Oct 1, 2027 open.',
+  )
+  assert.equal(f.humanDates('gap 10.8962 points'), 'gap 10.8962 points')
+  assert.equal(f.humanDates(undefined), '')
+})
+
 test('weights', () => {
   assert.equal(f.weights({ VTI: 45, QQQ: 45, GLD: 5, TLT: 0, BOXX: 5 }), '45% VTI · 45% QQQ · 5% GLD · 5% BOXX')
   assert.equal(f.weights({}), '–')

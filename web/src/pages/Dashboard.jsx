@@ -3,7 +3,7 @@ import { Load, Notice, PageHead, Tile, Gain, toneOf, Key } from '../ui/bits.jsx'
 import LineChart from '../charts/LineChart.jsx'
 import { pageHref } from '../App.jsx'
 import { FUNDS } from '../series.js'
-import { money, money0, moneyCompact, signedMoney, signedPct, pct, points, num, date, shortDate, dayNumber, weights, fixed } from '../format.js'
+import { money, money0, moneyCompact, signedMoney, signedPct, pct, points, num, date, shortDate, dayNumber, weights, fixed, humanDates } from '../format.js'
 
 export default function Dashboard() {
   const { asOf } = useApp()
@@ -80,7 +80,7 @@ function Alerts({ alerts }) {
   return (
     <div className="stack" style={{ gap: 8 }}>
       {alerts.map((a, i) => (
-        <Notice key={i} level={a.level} link={a.page ? <a href={pageHref(a.page)}>Open ›</a> : null}>{a.text}</Notice>
+        <Notice key={i} level={a.level} link={a.page ? <a href={pageHref(a.page)}>Open ›</a> : null}>{humanDates(a.text)}</Notice>
       ))}
     </div>
   )
