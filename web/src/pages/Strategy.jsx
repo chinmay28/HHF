@@ -20,7 +20,7 @@ export default function Strategy() {
   const guide = useAction()
   return (
     <>
-      <PageHead title="Strategy" sub="HHF2026 runs two rule-based models on paper and holds whichever led over the last twelve months.">
+      <PageHead title="Strategy" sub="HHF2026 runs two rule-based models on paper and holds whichever led over the last twelve months, with 70% of its stocks in QQQ and 30% in VTI.">
         {session.hasGuide && (
           <button type="button" className="plain" disabled={guide.busy} onClick={() => guide.run(openGuide, { quiet: true })}>Open the guide (PDF)</button>
         )}
@@ -86,14 +86,16 @@ function Now({ s }) {
           <dt>Selected model</dt>
           <dd><b>{a.model}</b>{a.since ? ` since ${date(a.since)}` : ''}</dd>
           <dt>Target</dt>
-          <dd>{weights(a.target)}</dd>
+          <dd><b>{weights(a.target)}</b></dd>
+          <dt>The model’s own</dt>
+          <dd>{weights(a.modelTarget)} <span className="muted">stock funds equal, on paper</span></dd>
           {a.targetAsOf && <><dt>Target set</dt><dd>{date(a.targetAsOf)}</dd></>}
         </dl>
         {p && (
           <Notice level={p.action === 'hold' ? 'info' : 'action'}>
             <b>{date(p.date)} month-end:</b>{' '}
-            {p.action === 'switch' && <>switch from {p.previous} to {p.model} at the {date(p.effective)} open. New target {weights(p.target)}.</>}
-            {p.action === 'rebalance' && <>CPIGuided’s stock target moved to {points(p.stockTarget)}. Rebalance at the {date(p.effective)} open to {weights(p.target)}.</>}
+            {p.action === 'switch' && <>switch from {p.previous} to {p.model} at the {date(p.effective)} open. New target {weights(p.invest)}.</>}
+            {p.action === 'rebalance' && <>CPIGuided’s stock target moved to {points(p.stockTarget)}. Rebalance at the {date(p.effective)} open to {weights(p.invest)}.</>}
             {p.action === 'hold' && <>keep {p.model}. Nothing to trade at the {date(p.effective)} open.</>}
             {' '}Gap {p.gap > 0 ? '+' : ''}{fixed(p.gap, 4)} points.
             {p.borderline && ' The gap is close to a hurdle: check the inputs before trading.'}
@@ -102,7 +104,7 @@ function Now({ s }) {
         {r && (
           <Notice level={r.changed && r.model === 'WeeklyRatio' ? 'action' : 'info'}>
             <b>{date(r.date)} close:</b> WeeklyRatio’s scheduled review, on the {date(r.signal)} signal.{' '}
-            {r.changed ? <>Its target becomes {weights(r.target)}.</> : 'Its target does not change.'}
+            {r.changed ? <>Its target becomes {weights(r.invest)}.</> : 'Its target does not change.'}
             {r.model === 'WeeklyRatio' ? (r.changed ? ' You hold WeeklyRatio, so trade at that close.' : '')
               : r.model ? ` You hold ${r.model}, so there is nothing to trade.` : ' Which model you will hold then depends on a month-end still to come.'}
           </Notice>
@@ -112,21 +114,25 @@ function Now({ s }) {
       <div className="card stack">
         <div>
           <h2>The two models on paper</h2>
-          <span className="sub">Index values carried on from the guide’s snapshot. Each pays 0.10% on every dollar traded.</span>
+          <span className="sub">
+            The two accounts the selection is made from, carried on from the guide’s snapshot. They hold VTI and QQQ equally and pay 0.10% on every dollar traded.
+          </span>
         </div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Model</th><th>Value</th><th className="left">Target</th></tr></thead>
+            <thead><tr><th>Model</th><th>Value</th><th className="left">Its target</th><th className="left">Invested as</th></tr></thead>
             <tbody>
               <tr>
                 <td><Key color="var(--s-cpi)" /><b>CPIGuided</b></td>
                 <td>{fixed(m.cpiGuided, 4)}</td>
                 <td className="left">{weights(m.cpiGuidedTarget)}</td>
+                <td className="left">{weights(m.cpiGuidedInvest)}</td>
               </tr>
               <tr>
                 <td><Key color="var(--s-weekly)" /><b>WeeklyRatio</b></td>
                 <td>{fixed(m.weeklyRatio, 4)}</td>
                 <td className="left">{weights(m.weeklyRatioTarget)}</td>
+                <td className="left">{weights(m.weeklyRatioInvest)}</td>
               </tr>
             </tbody>
           </table>
@@ -218,7 +224,7 @@ function Weekly({ s }) {
         <Tile label="VTI ÷ GLD" value={fixed(w.ratio, 4)} note={`${on} of 5 gold steps on`} />
         <Tile label="Stocks" value={w.weak ? 'Weak' : 'Holding'} note={`VTI ${money(w.vti)} vs 40-week mean ${money(w.vtiAvg)}`} />
         <Tile label="Bonds" value={w.bondsQualify ? 'Qualify' : 'Do not qualify'} note="TLT against its 40-week mean" />
-        <Tile label="Signal" value={<span style={{ fontSize: 16 }}>{weights(w.signal)}</span>} note="applies at the next scheduled review" />
+        <Tile label="Signal" value={<span style={{ fontSize: 16 }}>{weights(w.invest)}</span>} note="as invested; applies at the next scheduled review" />
       </div>
       <div>
         <h3>Gold steps</h3>
@@ -244,13 +250,13 @@ function Weekly({ s }) {
           <summary>Scheduled reviews so far</summary>
           <div className="scroll">
             <table>
-              <thead><tr><th>Review close</th><th>Signal week</th><th className="left">WeeklyRatio target</th><th className="left">Changed</th><th className="left">You held</th></tr></thead>
+              <thead><tr><th>Review close</th><th>Signal week</th><th className="left">WeeklyRatio target, as invested</th><th className="left">Changed</th><th className="left">You held</th></tr></thead>
               <tbody>
                 {cycles.slice().reverse().map((c) => (
                   <tr key={c.date}>
                     <td>{date(c.date)}</td>
                     <td>{c.signal ? date(c.signal) : '–'}</td>
-                    <td className="left">{weights(c.target)}</td>
+                    <td className="left">{weights(c.invest)}</td>
                     <td className="left">{c.changed ? <span className="badge">Changed</span> : <span className="muted">No</span>}</td>
                     <td className="left">{c.active}</td>
                   </tr>
@@ -270,10 +276,10 @@ function Rebalance({ s, asOf }) {
   const m = s.models
   const choices = useMemo(() => {
     const out = [{ id: 'active', label: `In force now (${s.active.model})`, target: null }]
-    if (m.pending && m.pending.action !== 'hold') out.push({ id: 'pending', label: `From the ${shortDate(m.pending.effective)} open (${m.pending.model})`, target: m.pending.target })
-    if (m.ready && m.ready.changed && m.ready.model === 'WeeklyRatio') out.push({ id: 'ready', label: `From the ${shortDate(m.ready.date)} close (WeeklyRatio)`, target: m.ready.target })
-    out.push({ id: 'cpi', label: 'CPIGuided’s target', target: m.cpiGuidedTarget })
-    out.push({ id: 'weekly', label: 'WeeklyRatio’s target', target: m.weeklyRatioTarget })
+    if (m.pending && m.pending.action !== 'hold') out.push({ id: 'pending', label: `From the ${shortDate(m.pending.effective)} open (${m.pending.model})`, target: m.pending.invest })
+    if (m.ready && m.ready.changed && m.ready.model === 'WeeklyRatio') out.push({ id: 'ready', label: `From the ${shortDate(m.ready.date)} close (WeeklyRatio)`, target: m.ready.invest })
+    out.push({ id: 'cpi', label: 'CPIGuided’s target', target: m.cpiGuidedInvest })
+    out.push({ id: 'weekly', label: 'WeeklyRatio’s target', target: m.weeklyRatioInvest })
     return out
   }, [s, m])
   const [choice, setChoice] = useState('active')
@@ -419,7 +425,8 @@ function Calculators({ s }) {
             <dt>Change from current</dt><dd>{cOut.change > 0 ? '+' : ''}{fixed(cOut.change, 2)} points</dd>
             <dt>Result</dt>
             <dd><b>{cOut.changed ? `Adopt ${points(cOut.adopted)} stocks` : `Keep ${points(cOut.adopted)} stocks`}</b> <span className="muted">(a change needs 10 points)</span></dd>
-            <dt>Target</dt><dd>{weights(cOut.weights)}</dd>
+            <dt>The model’s own</dt><dd>{weights(cOut.weights)}</dd>
+            <dt>To invest</dt><dd><b>{weights(cOut.invest)}</b></dd>
           </dl>
         )}
       </form>
@@ -450,7 +457,8 @@ function Calculators({ s }) {
         {qOut && (
           <dl className="facts" aria-live="polite">
             <dt>Steps on after</dt><dd>{qOut.flags.map((f, i) => (f ? i + 1 : null)).filter(Boolean).join(', ') || 'none'}</dd>
-            <dt>Target</dt><dd><b>{weights(qOut.weights)}</b></dd>
+            <dt>The model’s own</dt><dd>{weights(qOut.weights)}</dd>
+            <dt>To invest</dt><dd><b>{weights(qOut.invest)}</b></dd>
           </dl>
         )}
       </form>
@@ -481,19 +489,21 @@ function Calendar({ events }) {
 }
 
 const VERDICT = {
-  retain: 'Ahead of CPIGuided alone: the switching has earned its keep so far.',
-  simplify: 'Level with or behind CPIGuided alone: the manual’s answer is to simplify to CPIGuided.',
+  retain: 'Ahead of the original CPIGuided benchmark: the revised portfolio has earned its keep so far.',
+  simplify: 'Level with or behind the original CPIGuided benchmark: the guide’s answer is to review a move to that simpler rule.',
   pending: 'The comparison cannot be made yet.',
 }
 
 // GovernanceCard is the review fixed before investing: at 36 months or five
-// model changes, compare the account with CPIGuided alone from the same day.
+// model changes, compare the account with the portfolios the guide names,
+// each run on paper from the day the account was funded.
 function GovernanceCard({ g }) {
+  const checks = g.checks || []
   return (
     <div className="card stack">
       <div>
         <h2>Review</h2>
-        <span className="sub">Decided in advance: look again at whether switching is worth it after 36 months or five model changes, whichever comes first.</span>
+        <span className="sub">Decided in advance: look again at the portfolio after 36 months or five model changes, whichever comes first.</span>
       </div>
       {!g.launch ? <p className="muted">The clock starts with your first transaction.</p> : (
         <>
@@ -502,17 +512,22 @@ function GovernanceCard({ g }) {
             <dt>Months so far</dt><dd>{g.months} of 36</dd>
             <dt>Model changes</dt><dd>{g.switches} of 5</dd>
             <dt>Review by</dt><dd>{date(g.reviewBy)}</dd>
-            {g.hasBenchmark && (
-              <>
-                <dt>Your account</dt><dd><Gain percent={g.account} /></dd>
-                <dt>CPIGuided alone</dt><dd><Gain percent={g.benchmark} /> <span className="muted">from the same day, on paper</span></dd>
-                <dt>Your lead</dt><dd><Gain percent={g.lead} /> <span className="muted">through {date(g.benchmarkAsOf)}, before tax</span></dd>
-              </>
-            )}
           </dl>
+          {checks.map((c) => (
+            <div key={c.key}>
+              <h3>Against {c.label}</h3>
+              <p className="sub" style={{ marginBottom: 4 }}>{c.tests}</p>
+              <dl className="facts">
+                <dt>It made</dt><dd><Gain percent={c.benchmark} /></dd>
+                <dt>You made</dt><dd><Gain percent={c.account} /></dd>
+                <dt>Your lead</dt><dd><Gain percent={c.lead} /></dd>
+              </dl>
+            </div>
+          ))}
+          {checks.length > 0 && <p className="sub">Each is run on paper from the day you started, through {date(checks[0].asOf)}, paying 0.10% on every dollar traded and no tax.</p>}
           {g.due
             ? <Notice level="action"><b>The review is due</b>{g.reason ? ` (${g.reason})` : ''}. {VERDICT[g.status] || ''}</Notice>
-            : !g.hasBenchmark && <p className="sub">The comparison appears once prices are on file from your start date.</p>}
+            : checks.length === 0 && <p className="sub">The comparisons appear once prices are on file from your start date.</p>}
         </>
       )}
     </div>

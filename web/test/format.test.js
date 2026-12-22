@@ -40,6 +40,7 @@ test('numbers', () => {
   assert.equal(f.num(1234567.891), '1,234,567.89')
   assert.equal(f.num(-0.001), '0')
   assert.equal(f.fixed(-1.55983, 4), '−1.5598')
+  assert.equal(f.fixed(-0.01, 1), '0.0')
 })
 
 test('dates do not depend on the time zone', () => {

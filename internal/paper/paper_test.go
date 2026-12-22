@@ -472,35 +472,162 @@ func TestPendingAndReady(t *testing.T) {
 	}
 }
 
-func TestFresh(t *testing.T) {
+func TestFunded(t *testing.T) {
 	seed := Default()
 	obs, cpi := loadB(t)
+	// Funded on a Saturday: the portfolios begin at Monday's open.
 	start := day.MustParse("2027-01-04")
-	r := Replay(seed, obs, cpi, day.MustParse("2027-12-31"), Options{Fresh: start})
+	r := Replay(seed, obs, cpi, day.MustParse("2027-12-31"), Options{Funded: day.MustParse("2027-01-02")})
+	if r.Funded != start {
+		t.Fatalf("funded at %s, want %s", r.Funded, start)
+	}
+	// In this scenario WeeklyRatio is selected until the June 30 month-end
+	// chooses CPIGuided for the July 1 open, and CPIGuided adopts new
+	// targets for the November 1 and December 1 opens.
+	switched, reset := day.MustParse("2027-07-01"), day.MustParse("2027-11-01")
 	var first, prev Mark
 	for _, m := range r.Marks {
 		if m.Date < start {
-			if m.Fresh != 0 {
-				t.Fatalf("%s: the funding-date account exists before its start", m.Date)
+			if m.Funded != nil {
+				t.Fatalf("%s: the funded portfolios exist before their start", m.Date)
 			}
 			continue
+		}
+		f := m.Funded
+		if f == nil {
+			t.Fatalf("%s: no funded portfolios", m.Date)
 		}
 		if first.Date.IsZero() {
 			first = m
 		}
-		// After the first open trade the two accounts hold the same
-		// weights, so they earn the same from then on.
-		if prev.Date > day.MustParse("2027-02-01") {
-			if a, b := m.Fresh/prev.Fresh, m.CPIGuided/prev.CPIGuided; !near(a, b, 1e-12) {
-				t.Fatalf("%s: funding-date account earned %v, CPIGuided %v", m.Date, a, b)
+		switch {
+		case m.Date < switched:
+			// The strategy holds exactly what WeeklyRatio alone holds.
+			if f.HHF2026 != f.WeeklyRatio {
+				t.Fatalf("%s: HHF2026 %v is not WeeklyRatio's %v before the switch", m.Date, f.HHF2026, f.WeeklyRatio)
 			}
+		case m.Date == switched:
+			if f.HHF2026 == f.WeeklyRatio {
+				t.Fatalf("%s: the switch did not trade", m.Date)
+			}
+		case m.Date > reset:
+			// Both were reset to CPIGuided's new target at the same open,
+			// so they earn the same from then on.
+			p := prev.Funded
+			if a, b := f.HHF2026/p.HHF2026, f.CPIGuided/p.CPIGuided; !near(a, b, 1e-12) {
+				t.Fatalf("%s: HHF2026 earned %v, CPIGuided alone %v", m.Date, a, b)
+			}
+			if a, b := f.Original/p.Original, f.CPIGuidedEqual/p.CPIGuidedEqual; !near(a, b, 1e-12) {
+				t.Fatalf("%s: the original earned %v, CPIGuided with equal stocks %v", m.Date, a, b)
+			}
+			// And the equal-weight portfolios hold what the selection
+			// account holds.
+			if a, b := f.CPIGuidedEqual/p.CPIGuidedEqual, m.CPIGuided/prev.CPIGuided; !near(a, b, 1e-12) {
+				t.Fatalf("%s: CPIGuided with equal stocks earned %v, its selection account %v", m.Date, a, b)
+			}
+		}
+		// The stock mix matters every day stocks are held.
+		if f.HHF2026 == f.Original {
+			t.Fatalf("%s: the 70/30 and equal-weight portfolios are worth the same", m.Date)
 		}
 		prev = m
 	}
-	// It starts with 100 at the open, at the adopted target, and so ends
-	// the first session a little off 100 and not on CPIGuided's own value.
-	if first.Date != start || near(first.Fresh, 100, 1e-9) || !near(first.Fresh, 100, 5) || near(first.Fresh, first.CPIGuided, 1e-6) {
-		t.Errorf("first mark = %+v", first)
+	// Each starts with 100 at the open, at its own target, and so ends the
+	// first session a little off 100.
+	f := first.Funded
+	for name, v := range map[string]float64{"HHF2026": f.HHF2026, "Original": f.Original, "CPIGuided": f.CPIGuided, "WeeklyRatio": f.WeeklyRatio, "CPIGuidedEqual": f.CPIGuidedEqual} {
+		if first.Date != start || near(v, 100, 1e-9) || !near(v, 100, 5) {
+			t.Errorf("%s first mark = %v on %s", name, v, first.Date)
+		}
+	}
+	if near(f.CPIGuidedEqual, first.CPIGuided, 1e-6) {
+		t.Error("the funded CPIGuided began on the selection account's value")
+	}
+
+	// Without a funding date there are none.
+	r = Replay(seed, obs, cpi, day.MustParse("2027-03-31"), Options{})
+	if !r.Funded.IsZero() || r.Marks[len(r.Marks)-1].Funded != nil {
+		t.Error("funded portfolios without a funding date")
+	}
+}
+
+// The arithmetic of a funded portfolio's trades, worked by hand.
+func TestFundedTrades(t *testing.T) {
+	d0 := day.MustParse("2027-06-30")
+	newState := func() *state {
+		return &state{
+			t2:     Vec{0.5, 0.5, 0, 0, 0},
+			t4:     Vec{0.45, 0.45, 0.05, 0, 0.05},
+			active: strategy.WeeklyRatio, fundFrom: d0,
+		}
+	}
+	opens := [3]float64{1, 1, 1} // only their presence is read here
+
+	// Day one: bought at the open, 27% VTI, 63% QQQ, 5% GLD, 5% BOXX,
+	// then VTI gains 1% and QQQ 2% from the open to the close.
+	s := newState()
+	gross1, toOpen1 := Vec{1.02, 1.03, 1, 1, 1}, Vec{1.01, 1.01, 1, 1, 1}
+	s.fund(Obs{Date: d0, Open: opens}, role{}, gross1, toOpen1)
+	vti, qqq := 27*1.02/1.01, 63*1.03/1.01
+	hhf := s.tracks[0]
+	if !near(hhf.v[0], vti, 1e-12) || !near(hhf.v[1], qqq, 1e-12) || hhf.v[2] != 5 || hhf.v[3] != 0 || hhf.v[4] != 5 {
+		t.Fatalf("after the first purchase = %v", hhf.v)
+	}
+	if eq := s.tracks[1]; !near(eq.v[0], 45*1.02/1.01, 1e-12) || !near(eq.v[1], 45*1.03/1.01, 1e-12) {
+		t.Fatalf("the equal-weight portfolio after its first purchase = %v", eq.v)
+	}
+
+	// Day two opens a month in which CPIGuided is selected, at 100% stocks.
+	// Everything rises 1% to the open; the portfolio sells its gold and
+	// BOXX and buys 30% VTI and 70% QQQ there, paying 0.10% of what it
+	// trades; VTI then gains 10% to the close.
+	s.active = strategy.CPIGuided
+	s.t2 = Vec{0.5, 0.5, 0, 0, 0}
+	gross2, toOpen2 := Vec{1.111, 1.01, 1.01, 1.01, 1.01}, Vec{1.01, 1.01, 1.01, 1.01, 1.01}
+	want := func(atClose bool) (float64, float64) {
+		v := []float64{vti, qqq, 5, 0, 5}
+		for i := range v {
+			if atClose {
+				v[i] *= gross2[i]
+			} else {
+				v[i] *= toOpen2[i]
+			}
+		}
+		total := v[0] + v[1] + v[2] + v[3] + v[4]
+		traded := math.Abs(v[0]-0.3*total) + math.Abs(v[1]-0.7*total) + v[2] + v[4]
+		net := total - 0.001*traded
+		if atClose {
+			return 0.3 * net, 0.7 * net
+		}
+		return 0.3 * net * 1.1, 0.7 * net
+	}
+	s.fund(Obs{Date: d0.Add(1), Open: opens}, role{first: true}, gross2, toOpen2)
+	hhf = s.tracks[0]
+	if a, b := want(false); !near(hhf.v[0], a, 1e-12) || !near(hhf.v[1], b, 1e-12) || hhf.v[2] != 0 || hhf.v[4] != 0 {
+		t.Errorf("after the switch at the open = %v, want VTI %v QQQ %v", hhf.v, a, b)
+	}
+	// WeeklyRatio alone has nothing to trade and just earns the session.
+	if w := s.tracks[3]; !near(w.v[0], vti*1.111, 1e-12) || !near(w.v[2], 5*1.01, 1e-12) {
+		t.Errorf("WeeklyRatio alone = %v", w.v)
+	}
+
+	// With no opening prices on file the same trade is made at the close.
+	s = newState()
+	s.fund(Obs{Date: d0, Open: opens}, role{}, gross1, toOpen1)
+	s.active = strategy.CPIGuided
+	s.fund(Obs{Date: d0.Add(1)}, role{first: true}, gross2, toOpen2)
+	hhf = s.tracks[0]
+	if a, b := want(true); !near(hhf.v[0], a, 1e-12) || !near(hhf.v[1], b, 1e-12) {
+		t.Errorf("after the switch at the close = %v, want VTI %v QQQ %v", hhf.v, a, b)
+	}
+
+	// Outside a month's first session nothing trades, whatever the target.
+	s = newState()
+	s.fund(Obs{Date: d0, Open: opens}, role{}, gross1, toOpen1)
+	s.active = strategy.CPIGuided
+	s.fund(Obs{Date: d0.Add(1), Open: opens}, role{}, gross2, toOpen2)
+	if hhf = s.tracks[0]; !near(hhf.v[2], 5*1.01, 1e-12) {
+		t.Errorf("a mid-month session traded: %v", hhf.v)
 	}
 }
 
@@ -554,35 +681,6 @@ func TestParseCSVRefuses(t *testing.T) {
 	}
 }
 
-func TestDecisions(t *testing.T) {
-	seed := Default()
-	obs, cpi := loadB(t)
-	r := Replay(seed, obs, cpi, day.MustParse("2027-07-02"), Options{})
-	ds := r.Decisions(seed)
-	if ds[0].Date.String() != "2025-11-28" || ds[0].CPIGuided != 100 || !ds[0].MonthEnd {
-		t.Errorf("first = %+v", ds[0])
-	}
-	byDate := map[string]strategy.Decision{}
-	for i, d := range ds {
-		byDate[d.Date.String()] = d
-		if i > 0 && d.Date <= ds[i-1].Date {
-			t.Fatalf("out of order at %s", d.Date)
-		}
-	}
-	if d := byDate["2026-11-30"]; d.Selected != strategy.WeeklyRatio || !d.MonthEnd {
-		t.Errorf("November = %+v", d)
-	}
-	if d := byDate["2026-12-18"]; d.MonthEnd || !near(d.CPIGuided, 107.17722319, 1e-8) {
-		t.Errorf("snapshot = %+v", d)
-	}
-	if d := byDate["2027-06-30"]; d.Selected != strategy.CPIGuided || !d.MonthEnd {
-		t.Errorf("June = %+v", d)
-	}
-	if d := byDate["2027-07-01"]; d.Selected != "" || d.MonthEnd {
-		t.Errorf("July 1 = %+v", d)
-	}
-}
-
 func TestSeedValidation(t *testing.T) {
 	if _, err := ParseSeed([]byte(`{"date":"2026-12-18"}`)); err == nil {
 		t.Error("an empty snapshot was accepted")
@@ -613,5 +711,32 @@ func TestHistory(t *testing.T) {
 	}
 	if !near(end["hhf2026"], 286368.25, 0.01) || !near(end["cpiGuided"]-end["weeklyRatio"], 522.30, 0.01) {
 		t.Errorf("final values = %v", end)
+	}
+
+	// The guide's two tables (pages 13 and 24), the invested portfolio's
+	// first. Each row's final value is its compound rate applied to $10,000
+	// over the 263 months, to the precision the guide prints the rate at.
+	if len(h.Tables) != 2 || h.Tables[0].Key != "invested" || h.Tables[1].Key != "original" {
+		t.Fatalf("tables = %+v", h.Tables)
+	}
+	for _, tb := range h.Tables {
+		if len(tb.Rows) != 10 || tb.Title == "" || tb.Note == "" {
+			t.Errorf("%s: %d rows", tb.Key, len(tb.Rows))
+		}
+		for _, r := range tb.Rows {
+			implied := 10000 * math.Pow(1+r.CAGR/100, 263.0/12)
+			if math.Abs(implied/r.Final-1) > 0.002 || r.Drawdown >= 0 || r.Volatility <= 0 || r.Turnover < 0 {
+				t.Errorf("%s / %s: %+v implies $%.0f", tb.Key, r.Label, r, implied)
+			}
+		}
+	}
+	top := h.Tables[0].Rows[0]
+	if top.Label != "HHF2026" || top.CAGR != 17.41 || top.Drawdown != -34.69 || top.Final != 336762 {
+		t.Errorf("the invested portfolio = %+v", top)
+	}
+	// The original study's table and its chart are the same simulation.
+	orig := h.Tables[1].Rows
+	if !near(orig[0].Final, end["hhf2026"], 1) || !near(orig[1].Final, end["cpiGuided"], 1) || !near(orig[2].Final, end["weeklyRatio"], 1) || !near(orig[3].Final, end["blend"], 1) {
+		t.Errorf("the original table does not match the series: %+v", orig[:4])
 	}
 }

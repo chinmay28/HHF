@@ -168,7 +168,7 @@ function ModelCard({ o }) {
   return (
     <div className="card">
       <h2>Strategy</h2>
-      <span className="sub">HHF2026 follows whichever of its two models led over the last twelve months.</span>
+      <span className="sub">HHF2026 follows whichever of its two models led over the last twelve months, with 70% of its stocks in QQQ and 30% in VTI.</span>
       <dl className="facts">
         <dt>Selected</dt>
         <dd><b>{a.model}</b>{a.since ? ` since ${date(a.since)}` : ''}</dd>

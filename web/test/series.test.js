@@ -30,3 +30,16 @@ test('drawing order is the validated order, gray last and stable', () => {
   )
   assert.ok(rank('vti') < rank('qqq'))
 })
+
+test('the equal-weight paper portfolios are their own gray series', () => {
+  // They are not the strategy or the model as invested, so they do not
+  // borrow those hues; the label and dash tell them apart.
+  const s = styles(['HHF2026', 'Original', 'CPIGuided', 'CPIGuided-equal'])
+  assert.notEqual(s.Original.color, s.HHF2026.color)
+  assert.equal(s.Original.color, s['CPIGuided-equal'].color)
+  assert.notEqual(s.Original.dash, s['CPIGuided-equal'].dash)
+  assert.deepEqual(
+    sortSeries(['Original', 'CPIGuided', 'CPIGuided-equal', 'HHF2026'].map((key) => ({ key }))).map((x) => x.key),
+    ['HHF2026', 'CPIGuided', 'Original', 'CPIGuided-equal'],
+  )
+})

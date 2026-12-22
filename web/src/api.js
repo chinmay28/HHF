@@ -98,7 +98,7 @@ export async function openGuide() {
   }
   const res = await request('GET', '/guide.pdf')
   if (!res.ok) throw new ApiError(res.status, 'The guide could not be opened.')
-  b.openFile('HHF2026-CPIGuided-WeeklyRatio.pdf', 'application/pdf', toBase64(await res.arrayBuffer()))
+  b.openFile('HHF2026-QQQ70-VTI30-Investor-Guide.pdf', 'application/pdf', toBase64(await res.arrayBuffer()))
 }
 
 // readFile returns the text of a file chosen in an <input type="file">.

@@ -187,12 +187,12 @@ func SimulateSale(p Profile, txns []ledger.Txn, opt ledger.Options, sale ledger.
 	return out, nil
 }
 
-// SwitchingBudget answers the question on page 22 of the guide: how much
-// extra short-term gain can the hybrid strategy realize in a year before the
-// extra tax eats its historical lead over CPIGuided.
-type SwitchingBudget struct {
-	// Lead is the balance times the annual lead: the hybrid's expected edge
-	// in dollars for one year, before tax.
+// LeadBudget answers the question on page 22 of the guide: how much extra
+// short-term gain can be realized in a year before the extra tax absorbs an
+// advantage the strategy is expected to earn.
+type LeadBudget struct {
+	// Lead is the balance times the annual lead: the expected advantage in
+	// dollars for one year, before tax.
 	Lead dec.D `json:"lead"`
 	// BreakEvenShortGain is the extra net short-term gain whose tax equals
 	// Lead.
@@ -202,10 +202,10 @@ type SwitchingBudget struct {
 	BreakEvenReclassified dec.D `json:"breakEvenReclassified"`
 }
 
-// Budget computes the switching budget for a balance and an annual lead
-// given as a fraction (0.01154 for the guide's 1.154 points).
-func Budget(p Profile, balance dec.D, lead float64) SwitchingBudget {
-	b := SwitchingBudget{Lead: balance.Mul(dec.FromFloat(lead)).RoundCents()}
+// Budget computes the budget for a balance and an annual lead given as a
+// fraction (0.00354 for the guide's 0.354 point).
+func Budget(p Profile, balance dec.D, lead float64) LeadBudget {
+	b := LeadBudget{Lead: balance.Mul(dec.FromFloat(lead)).RoundCents()}
 	if r := p.ShortRate(); r > 0 {
 		b.BreakEvenShortGain = b.Lead.Div(dec.FromFloat(r)).RoundCents()
 	}

@@ -198,20 +198,21 @@ function Simulator({ t, asOf }) {
   )
 }
 
-// Budget is the guide's question about switching: HHF2026 trades more than
-// CPIGuided alone would, and the extra short-term gains that causes must
-// cost less in tax than the lead the switching is expected to earn.
+// Budget is the guide's page on how taxes can absorb the advantage: the
+// stock mix's lead in its backtest is small, and extra short-term gains
+// realized in a year can cost more in tax than that lead is worth.
 function Budget({ t }) {
   const b = t.budget
   if (!b || !b.lead) return null
   return (
     <div className="card">
-      <h2>Switching budget</h2>
+      <h2>What tax can absorb</h2>
       <span className="sub">
-        In the guide’s backtest, HHF2026 led CPIGuided by 1.154 points a year before tax. Switching models realizes gains early, so that lead has a tax price.
+        In the guide’s 2017–2026 test, the 70% QQQ and 30% VTI stock mix led the version it replaced, VLUE and MTUM, by 0.354 points a year before tax.
+        Extra gains realized short-term have a tax price to set against that.
       </span>
       <div className="tiles">
-        <Tile label="Expected lead this year" value={money0(b.lead)} note="1.154% of the account, before tax" />
+        <Tile label="That lead on this account, a year" value={money0(b.lead)} note="0.354% of the account, before tax" />
         <Tile label="Short-term gain that would use it up" value={money0(b.breakEvenShortGain)} note={`extra gain taxed at ${pct(t.shortRate, 1)}`} />
         <Tile label="Gain made short-term instead of long" value={money0(b.breakEvenReclassified)} note={`at the ${pct(t.profile.ordinary - t.profile.longTerm, 1)} rate difference`} />
       </div>

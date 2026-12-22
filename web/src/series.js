@@ -8,7 +8,9 @@
 // light and dark themes (checked with the dataviz palette validator, as
 // were all pairs among the first four, which are usually on screen
 // together). Anything else is drawn in gray with a dash pattern and told
-// apart by its label, never by an eighth hue.
+// apart by its label, never by an eighth hue. That includes the paper
+// portfolios that hold VTI and QQQ equally ("Original", "CPIGuided-equal"):
+// on the live chart the hues belong to the portfolios as invested.
 
 export const ORDER = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'QQQ', 'GLD']
 

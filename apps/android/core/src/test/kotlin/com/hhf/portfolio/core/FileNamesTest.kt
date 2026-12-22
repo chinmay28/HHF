@@ -9,7 +9,7 @@ class FileNamesTest {
     @Test
     fun ordinaryNamesAreKept() {
         assertEquals("hhf-backup-2027-01-04.json", FileNames.sanitize("hhf-backup-2027-01-04.json"))
-        assertEquals("HHF2026-CPIGuided-WeeklyRatio.pdf", FileNames.sanitize("HHF2026-CPIGuided-WeeklyRatio.pdf"))
+        assertEquals("HHF2026-QQQ70-VTI30-Investor-Guide.pdf", FileNames.sanitize("HHF2026-QQQ70-VTI30-Investor-Guide.pdf"))
         assertEquals("Überblick 2027.csv", FileNames.sanitize("  Überblick 2027.csv "))
     }
 

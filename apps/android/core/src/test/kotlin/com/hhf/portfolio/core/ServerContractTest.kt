@@ -163,7 +163,7 @@ class ServerContractTest {
         assertEquals(200, guide.status)
         assertTrue(guide.body.startsWith("%PDF"))
         assertEquals(
-            "HHF2026-CPIGuided-WeeklyRatio.pdf",
+            "HHF2026-QQQ70-VTI30-Investor-Guide.pdf",
             FileNames.forDownload(guide.headers["Content-Disposition"]?.firstOrNull(), origin.url("/guide.pdf")),
         )
     }

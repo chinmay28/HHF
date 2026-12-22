@@ -8,7 +8,6 @@ import (
 	"github.com/chinmay28/HHF/internal/dec"
 	"github.com/chinmay28/HHF/internal/ledger"
 	"github.com/chinmay28/HHF/internal/prices"
-	"github.com/chinmay28/HHF/internal/strategy"
 )
 
 func dd(s string) day.Day { return day.MustParse(s) }
@@ -260,62 +259,47 @@ func TestBlendResetsEachJanuary(t *testing.T) {
 }
 
 func TestCompareModels(t *testing.T) {
-	ds := []strategy.Decision{
-		{Date: dd("2026-11-30"), MonthEnd: true, CPIGuided: 105, WeeklyRatio: 107, Selected: strategy.WeeklyRatio},
-		{Date: dd("2026-12-31"), MonthEnd: true, CPIGuided: 110, WeeklyRatio: 110, Selected: strategy.WeeklyRatio},
-		{Date: dd("2027-01-29"), MonthEnd: true, CPIGuided: 111.1, WeeklyRatio: 115.5, Selected: strategy.CPIGuided},
-		{Date: dd("2027-02-26"), MonthEnd: true, CPIGuided: 122.21, WeeklyRatio: 115.5, Selected: strategy.CPIGuided},
-		{Date: dd("2027-03-31"), MonthEnd: true, CPIGuided: 130, WeeklyRatio: 130}, // after the account's last close
-	}
 	px := prices.New()
 	closes(px, "VTI", "2027-01-04", 100.0, "2027-01-29", 104.0, "2027-02-26", 108.0, "2027-03-05", 120.0)
 	b := book(t, buy("b1", "2027-01-04", "VTI", "10", "100"))
 	pts := Series(b, px, dd("2027-03-05"))
-	cs := Compare(pts, px, Options{Decisions: ds})
-	if len(cs) != 4 {
+
+	// Two paper portfolios begun at 100 at the January 4 open. The second
+	// has been run only through February.
+	level := func(date string, v float64) prices.Level { return prices.Level{Date: dd(date), Value: v} }
+	models := []Model{
+		{Key: "HHF2026", Label: "HHF2026 on paper", Base: 100, Values: []prices.Level{
+			level("2027-01-04", 101), level("2027-01-29", 103), level("2027-03-05", 112), level("2027-03-08", 150),
+		}},
+		{Key: "CPIGuided", Label: "CPIGuided alone", Base: 100, Values: []prices.Level{
+			level("2027-01-04", 100.5), level("2027-01-29", 111.1), level("2027-02-26", 105),
+		}},
+		{Key: "unstarted", Base: 100},
+		{Key: "baseless", Values: []prices.Level{level("2027-01-04", 101)}},
+	}
+	cs := Compare(pts, px, Options{Models: models})
+	if len(cs) != 2 || cs[0].Key != "HHF2026" || cs[1].Key != "CPIGuided" {
 		t.Fatalf("curves = %+v", cs)
 	}
 
-	gv := curve(t, cs, "CPIGuided")
-	// Based on December 31; points there and at the two month-ends since.
-	if len(gv.Points) != 3 || gv.Points[0].Date != dd("2026-12-31") || gv.AsOf != dd("2027-02-26") {
-		t.Fatalf("CPIGuided points = %+v", gv.Points)
+	// Growth of 1 from the open, at each close through the account's last.
+	hhf := curve(t, cs, "HHF2026")
+	if hhf.Kind != "model" || len(hhf.Points) != 3 || !near(hhf.Points[0].Value, 1.01) || hhf.AsOf != dd("2027-03-05") {
+		t.Fatalf("HHF2026 points = %+v", hhf.Points)
 	}
-	if !near(gv.Return, 0.111) {
-		t.Errorf("CPIGuided return = %v", gv.Return)
+	if !near(hhf.Return, 0.12) || !near(hhf.Account, 0.20) || !near(hhf.Lead, 0.08) || hhf.HasShadow {
+		t.Errorf("HHF2026 comparison = %+v", hhf)
 	}
+
 	// The account is compared through the curve's last date, not its own.
-	if !near(gv.Account, 0.08) || !near(gv.Lead, 0.08-0.111) || gv.HasShadow {
+	gv := curve(t, cs, "CPIGuided")
+	if gv.AsOf != dd("2027-02-26") || !near(gv.Return, 0.05) || !near(gv.Account, 0.08) || !near(gv.Lead, 0.03) {
 		t.Errorf("CPIGuided comparison = %+v", gv)
 	}
 
-	// HHF2026 held WeeklyRatio in January (+5%) and CPIGuided in February (+10%).
-	hhf := curve(t, cs, "HHF2026")
-	if !near(hhf.Return, 1.05*1.10-1) {
-		t.Errorf("HHF2026 return = %v", hhf.Return)
-	}
-	// The blend: +1% and +5% in January, then +10% and 0% in February,
-	// weights drifting within the year.
-	bl := curve(t, cs, "blend")
-	if !near(bl.Return, 0.5*1.01*1.10+0.5*1.05-1) {
-		t.Errorf("blend return = %v", bl.Return)
-	}
-
-	// The funding-date benchmark is drawn when it starts with the account.
-	fresh := []prices.Level{{Date: dd("2027-01-04"), Value: 101}, {Date: dd("2027-01-29"), Value: 103}, {Date: dd("2027-03-05"), Value: 112}, {Date: dd("2027-03-08"), Value: 150}}
-	cs = Compare(pts, px, Options{Decisions: ds, Fresh: fresh})
-	fr := curve(t, cs, "CPIGuided-fresh")
-	if len(fr.Points) != 3 || !near(fr.Return, 0.12) || !near(fr.Account, 0.20) || !near(fr.Lead, 0.08) {
-		t.Errorf("funding-date benchmark = %+v", fr)
-	}
-	if cs := Compare(pts, px, Options{Fresh: fresh[1:]}); len(cs) != 0 {
-		t.Errorf("a benchmark that starts late was drawn: %+v", cs)
-	}
-
-	// An account that starts before any decision has no model curves.
-	early := book(t, buy("b1", "2025-06-02", "VTI", "10", "100"))
-	closes(px, "VTI", "2025-06-02", 100.0)
-	if got := Compare(Series(early, px, dd("2027-03-05")), px, Options{Decisions: ds}); len(got) != 0 {
-		t.Errorf("curves for an early account = %d", len(got))
+	// Models come first, then the funds.
+	cs = Compare(pts, px, Options{Models: models[:1], Funds: []string{"VTI"}})
+	if len(cs) != 2 || cs[0].Key != "HHF2026" || cs[1].Key != "VTI" {
+		t.Errorf("order = %+v", cs)
 	}
 }

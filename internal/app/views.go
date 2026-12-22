@@ -6,7 +6,6 @@ import (
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/dec"
 	"github.com/chinmay28/HHF/internal/ledger"
-	"github.com/chinmay28/HHF/internal/paper"
 	"github.com/chinmay28/HHF/internal/perf"
 	"github.com/chinmay28/HHF/internal/store"
 	"github.com/chinmay28/HHF/internal/strategy"
@@ -30,8 +29,8 @@ func BuildPerformance(doc store.Doc, asOf day.Day) (Performance, error) {
 	}
 	points := perf.Series(d.Book, d.Prices, asOf)
 	res := Models(doc, asOf)
-	opt := perf.DefaultOptions(res.Decisions(paper.Default()))
-	opt.Fresh = freshLevels(res)
+	opt := perf.DefaultOptions()
+	opt.Models = fundedModels(doc, res)
 	have := map[string]bool{}
 	for _, f := range opt.Funds {
 		have[f] = true
@@ -86,15 +85,16 @@ type TaxReport struct {
 	// take off this year's estimate, wash-risk lots excluded.
 	HarvestSavings dec.D `json:"harvestSavings"`
 	// Budget is the guide's page-22 question at the account's current value.
-	Budget tax.SwitchingBudget `json:"budget"`
+	Budget tax.LeadBudget `json:"budget"`
 	// NextCycle is WeeklyRatio's next eligible close: a loss sold within
 	// thirty days before a scheduled repurchase is a wash sale.
 	NextCycle strategy.Cycle `json:"nextCycle"`
 }
 
-// HistoricalLead is the hybrid's annual lead over CPIGuided in the guide's
-// backtest, as a fraction (page 22: 1.154 points).
-const HistoricalLead = 0.01154
+// HistoricalLead is the 70/30 stock mix's annual lead over the earlier
+// VLUE and MTUM version in the guide's 2017–2026 test, as a fraction (page
+// 22: 0.354 point).
+const HistoricalLead = 0.00354
 
 // BuildTax assembles the tax screen for a year, with lots as of asOf.
 func BuildTax(doc store.Doc, asOf day.Day, year int) (TaxReport, error) {
@@ -200,8 +200,10 @@ type RebalanceLine struct {
 
 // RebalanceView is a rebalance to a target, priced and taxed.
 type RebalanceView struct {
-	AsOf   day.Day          `json:"asOf"`
-	Model  strategy.Model   `json:"model,omitempty"`
+	AsOf  day.Day        `json:"asOf"`
+	Model strategy.Model `json:"model,omitempty"`
+	// Target is what the account is to hold: an investment target, with
+	// 70% of its stocks in QQQ and 30% in VTI.
 	Target strategy.Weights `json:"target"`
 	// Problem says why the target cannot be used, or is empty.
 	Problem string          `json:"problem,omitempty"`
@@ -214,8 +216,9 @@ type RebalanceView struct {
 }
 
 // BuildRebalance works out the orders that move the account to a target as
-// of a date. A nil target means the active model's. reserve is cash to
-// leave uninvested; negative means the setting.
+// of a date. A nil target means the active model's, as the investment
+// portfolio holds it. reserve is cash to leave uninvested; negative means
+// the setting.
 func BuildRebalance(doc store.Doc, asOf day.Day, target *strategy.Weights, reserve dec.D) (RebalanceView, error) {
 	d, err := Derive(doc)
 	if err != nil {
@@ -237,7 +240,7 @@ func BuildRebalance(doc store.Doc, asOf day.Day, target *strategy.Weights, reser
 		v.Plan = strategy.Plan{Orders: []strategy.Order{}}
 		return v, nil
 	}
-	if msg := v.Target.Check(); msg != "" {
+	if msg := v.Target.CheckInvest(); msg != "" {
 		v.Problem = "The target fails the guide's audit check: " + msg + "."
 	}
 

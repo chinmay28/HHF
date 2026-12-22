@@ -3,7 +3,6 @@ package paper
 import (
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"time"
 
@@ -30,22 +29,51 @@ type Obs struct {
 
 // Options adjust a replay.
 type Options struct {
-	// Fresh, if set, starts a third paper account on that date (or the first
-	// session recorded after it): CPIGuided begun from cash at its adopted
-	// target, as an investor funding on that date would begin it. It is the
-	// benchmark the manual's review compares the strategy with (section 13),
-	// which the long-running CPIGuided account cannot be because that one
-	// holds drifted weights on the funding date.
-	Fresh day.Day
+	// Funded, if set, starts the funded portfolios on that date, or on the
+	// first session recorded after it: see Funded.
+	Funded day.Day
 }
+
+// Funded holds the paper portfolios that begin from cash when the investor
+// does, each at the target it would then be given: 100 at the open they
+// start from. They are what the guide asks the account to be measured
+// against (pages 21 and 30), which the two selection accounts cannot be:
+// those have run since 2004 and hold drifted weights on the funding date.
+//
+// A funded portfolio trades when the model it follows gives it a new target
+// and at no other time, paying the model's cost on what it trades:
+// CPIGuided's changes at a month's first open, WeeklyRatio's at its eligible
+// closes, and a change of model at the first open after the month-end that
+// chose it (page 5). Its first purchase is free, as in the guide's study
+// (page 23).
+type Funded struct {
+	// HHF2026 is the strategy as it is invested: the selected model's
+	// target with 70% of its stocks in QQQ and 30% in VTI.
+	HHF2026 float64 `json:"hhf2026"`
+	// Original makes the same switches with the stock funds equal, which
+	// tests the change in the stock mix (page 21).
+	Original float64 `json:"original"`
+	// CPIGuided and WeeklyRatio are each model alone with 70/30 stocks,
+	// which tests the work of switching.
+	CPIGuided   float64 `json:"cpiGuided"`
+	WeeklyRatio float64 `json:"weeklyRatio"`
+	// CPIGuidedEqual is CPIGuided alone with the stock funds equal: the
+	// simpler rule the review compares the strategy with (page 21).
+	CPIGuidedEqual float64 `json:"cpiGuidedEqual"`
+}
+
+// FundedBase is what each funded portfolio is worth at the open it starts.
+const FundedBase = 100
 
 // Mark is the paper accounts' values after a session.
 type Mark struct {
-	Date        day.Day `json:"date"`
+	Date day.Day `json:"date"`
+	// CPIGuided and WeeklyRatio are the two selection accounts, which keep
+	// the stock funds equal.
 	CPIGuided   float64 `json:"cpiGuided"`
 	WeeklyRatio float64 `json:"weeklyRatio"`
-	// Fresh is the funding-date CPIGuided account, zero before it starts.
-	Fresh float64 `json:"fresh,omitempty"`
+	// Funded is the funded portfolios, nil before they start.
+	Funded *Funded `json:"funded,omitempty"`
 	// Active is the model the strategy followed during the session.
 	Active   strategy.Model `json:"active"`
 	MonthEnd bool           `json:"monthEnd,omitempty"`
@@ -70,8 +98,11 @@ type MonthEnd struct {
 	Action   string         `json:"action"`
 	Previous strategy.Model `json:"previous"`
 	Model    strategy.Model `json:"model"`
-	// Target is the selected model's adopted target.
+	// Target is the selected model's adopted target, as its paper account
+	// holds it, and Invest the same for the investment portfolio: 70% of
+	// the stocks in QQQ and 30% in VTI.
 	Target strategy.Weights `json:"target"`
+	Invest strategy.Weights `json:"invest"`
 
 	CPIGuided   float64 `json:"cpiGuided"`
 	WeeklyRatio float64 `json:"weeklyRatio"`
@@ -115,8 +146,10 @@ type Cycle struct {
 	Date   day.Day `json:"date"`
 	Signal day.Day `json:"signal"`
 	// Changed is true if the target differed and the paper account traded.
+	// Target is the model's own and Invest the investment portfolio's.
 	Changed bool             `json:"changed"`
 	Target  strategy.Weights `json:"target"`
+	Invest  strategy.Weights `json:"invest"`
 	// Active is the model the strategy was following. The review is an
 	// instruction to the investor only when it is WeeklyRatio.
 	Active strategy.Model `json:"active"`
@@ -137,9 +170,11 @@ type Week struct {
 	// TLT is at or above its own.
 	Weak         bool `json:"weak"`
 	BondsQualify bool `json:"bondsQualify"`
-	// Signal is the allocation the reading implies. It becomes WeeklyRatio's
-	// target only at an eligible close in a later week.
+	// Signal is the allocation the reading implies, and Invest the same for
+	// the investment portfolio. It becomes WeeklyRatio's target only at an
+	// eligible close in a later week.
 	Signal strategy.Weights `json:"signal"`
+	Invest strategy.Weights `json:"invest"`
 }
 
 // Ready describes WeeklyRatio's next review once the signal it will use is
@@ -152,6 +187,7 @@ type Ready struct {
 	Model   strategy.Model   `json:"model,omitempty"`
 	Changed bool             `json:"changed"`
 	Target  strategy.Weights `json:"target"`
+	Invest  strategy.Weights `json:"invest"`
 }
 
 // Halt says where and why the replay stopped short of the date asked for.
@@ -190,14 +226,22 @@ type Result struct {
 	Active strategy.Model `json:"active"`
 	Next   strategy.Model `json:"next"`
 
-	// StockTarget is CPIGuided's adopted stock target, CPIGuidedTarget the allocation
-	// it implies and WeeklyRatioTarget WeeklyRatio's adopted target. CPIGuidedHeld and
-	// WeeklyRatioHeld are what the paper accounts actually hold after drifting.
+	// StockTarget is CPIGuided's adopted stock target, CPIGuidedTarget the
+	// allocation it implies and WeeklyRatioTarget WeeklyRatio's adopted
+	// target, each with the stock funds equal as the paper accounts hold
+	// them. CPIGuidedInvest and WeeklyRatioInvest are the same targets for
+	// the investment portfolio. CPIGuidedHeld and WeeklyRatioHeld are what
+	// the paper accounts actually hold after drifting.
 	StockTarget       float64          `json:"stockTarget"`
 	CPIGuidedTarget   strategy.Weights `json:"cpiGuidedTarget"`
 	WeeklyRatioTarget strategy.Weights `json:"weeklyRatioTarget"`
+	CPIGuidedInvest   strategy.Weights `json:"cpiGuidedInvest"`
+	WeeklyRatioInvest strategy.Weights `json:"weeklyRatioInvest"`
 	CPIGuidedHeld     strategy.Weights `json:"cpiGuidedHeld"`
 	WeeklyRatioHeld   strategy.Weights `json:"weeklyRatioHeld"`
+	// Funded is the session the funded portfolios began at, zero if they
+	// have not.
+	Funded day.Day `json:"funded,omitempty"`
 	// OpenTrade is true when CPIGuided adopted a target at the last
 	// month-end and its paper account has yet to trade it.
 	OpenTrade bool `json:"openTrade"`
@@ -207,6 +251,7 @@ type Result struct {
 	Week  Week   `json:"week"`
 	Weeks []Week `json:"weeks"`
 
+	// Marks are the paper portfolios' values after each session applied.
 	Marks     []Mark       `json:"marks"`
 	MonthEnds []MonthEnd   `json:"monthEnds"`
 	Months    []MonthValue `json:"months"`
@@ -363,8 +408,9 @@ func cpiFor(cpi map[string]float64, monthEnd day.Day) (inflation float64, month 
 // state is everything the replay carries from one session to the next.
 type state struct {
 	prev          Vec
-	a, b, c       Vec // CPIGuided, WeeklyRatio and the funding-date account
-	fresh         bool
+	a, b          Vec // the selection accounts: CPIGuided and WeeklyRatio
+	tracks        []track
+	funded        day.Day // the session the funded portfolios began at
 	t2, t4, wt    Vec
 	weeks         [][2]float64
 	flags         [5]bool
@@ -376,8 +422,7 @@ type state struct {
 	lastWeek      day.Day
 	exDates       map[day.Day]bool
 	cpi           map[string]float64
-	freshFrom     day.Day
-	wantFresh     bool
+	fundFrom      day.Day
 	lastMonthEnd  *MonthEnd
 	lastProcessed day.Day
 }
@@ -452,41 +497,10 @@ func (s *state) apply(o Obs, r role, res *Result) {
 			toOpen[i] = (o.Open[i] + o.Div[i]) / s.prev[i]
 		}
 	}
-	// A portfolio that trades at the open is marked to the open, reset, and
-	// then earns the rest of the session.
-	atOpen := func(v Vec) Vec {
-		for i := range v {
-			v[i] *= toOpen[i]
-		}
-		v = rebalance(v, s.t2)
-		for i := range v {
-			v[i] *= gross[i] / toOpen[i]
-		}
-		return v
-	}
-	through := func(v Vec) Vec {
-		for i := range v {
-			v[i] *= gross[i]
-		}
-		return v
-	}
+	atOpen := func(v Vec) Vec { return tradeAtOpen(v, s.t2, gross, toOpen) }
+	through := func(v Vec) Vec { return earn(v, gross) }
 	trade := r.first && s.open2
-	switch {
-	case s.wantFresh && !s.fresh && d >= s.freshFrom:
-		// Begin from cash at the adopted target: at the open if all three
-		// opening prices are on file, otherwise at this close.
-		s.fresh = true
-		for i := range s.c {
-			s.c[i] = 100 * s.t2[i]
-			if o.Open[0] > 0 && o.Open[1] > 0 && o.Open[2] > 0 {
-				s.c[i] *= gross[i] / toOpen[i]
-			}
-		}
-	case s.fresh && trade:
-		s.c = atOpen(s.c)
-	case s.fresh:
-		s.c = through(s.c)
-	}
+	s.fund(o, r, gross, toOpen)
 	if trade {
 		s.a = atOpen(s.a)
 		s.open2 = false
@@ -502,7 +516,19 @@ func (s *state) apply(o Obs, r role, res *Result) {
 			s.t4 = s.wt
 			s.b = rebalance(s.b, s.t4)
 		}
-		res.Cycles = append(res.Cycles, Cycle{Date: d, Signal: s.lastWeek, Changed: changed, Target: s.t4.Weights(), Active: s.active})
+		// A funded portfolio that is following WeeklyRatio takes the new
+		// target at this close too.
+		for i := range s.tracks {
+			if t := &s.tracks[i]; s.funded != 0 && s.modelOf(t) == strategy.WeeklyRatio {
+				if w := s.want(t); different(w, t.held) {
+					t.v, t.held = rebalance(t.v, w), w
+				}
+			}
+		}
+		res.Cycles = append(res.Cycles, Cycle{
+			Date: d, Signal: s.lastWeek, Changed: changed,
+			Target: s.t4.Weights(), Invest: strategy.Invest(s.t4.Weights()), Active: s.active,
+		})
 	}
 
 	ratio := o.Close[0] / o.Close[2]
@@ -544,16 +570,122 @@ func (s *state) apply(o Obs, r role, res *Result) {
 			me.Action = Rebalance
 		}
 		me.Target = s.target(s.next).Weights()
+		me.Invest = strategy.Invest(me.Target)
 		res.MonthEnds = append(res.MonthEnds, me)
 		s.lastMonthEnd = &res.MonthEnds[len(res.MonthEnds)-1]
 	}
 	s.prev = o.Close
 	s.lastProcessed = d
 	m := Mark{Date: d, CPIGuided: s.a.Sum(), WeeklyRatio: s.b.Sum(), Active: s.active, MonthEnd: r.month}
-	if s.fresh {
-		m.Fresh = s.c.Sum()
+	if s.funded != 0 {
+		m.Funded = &Funded{
+			HHF2026: s.tracks[0].v.Sum(), Original: s.tracks[1].v.Sum(),
+			CPIGuided: s.tracks[2].v.Sum(), WeeklyRatio: s.tracks[3].v.Sum(),
+			CPIGuidedEqual: s.tracks[4].v.Sum(),
+		}
 	}
 	res.Marks = append(res.Marks, m)
+}
+
+// track is one funded portfolio.
+type track struct {
+	// follow is the model it holds, or empty for whichever is selected.
+	follow strategy.Model
+	// qqq is the part of its stock allocation it puts in QQQ.
+	qqq float64
+	// v is its positions' values and held the target it last traded to.
+	v, held Vec
+}
+
+// newTracks lists the funded portfolios in the order Funded's fields are
+// filled from.
+func newTracks() []track {
+	return []track{
+		{qqq: strategy.QQQShare},
+		{qqq: 0.5},
+		{follow: strategy.CPIGuided, qqq: strategy.QQQShare},
+		{follow: strategy.WeeklyRatio, qqq: strategy.QQQShare},
+		{follow: strategy.CPIGuided, qqq: 0.5},
+	}
+}
+
+func (s *state) modelOf(t *track) strategy.Model {
+	if t.follow != "" {
+		return t.follow
+	}
+	return s.active
+}
+
+// want is the target a funded portfolio should hold now: its model's
+// adopted target with the stock allocation divided its own way.
+func (s *state) want(t *track) Vec {
+	w := s.target(s.modelOf(t))
+	stocks := w[0] + w[1]
+	w[1] = t.qqq * stocks
+	w[0] = stocks - w[1]
+	return w
+}
+
+// fund advances the funded portfolios through a session's open and close.
+// A trade at the open needs the opening prices of VTI, QQQ and GLD, which
+// the observation log carries; with them on file it is made there, and
+// otherwise at the session's close, which the guide found makes little
+// difference (page 20). TLT and BOXX have no opening price in the log and
+// are traded at their previous close.
+func (s *state) fund(o Obs, r role, gross, toOpen Vec) {
+	opens := o.Open[0] > 0 && o.Open[1] > 0 && o.Open[2] > 0
+	if s.funded == 0 {
+		if s.fundFrom == 0 || o.Date < s.fundFrom {
+			return
+		}
+		// Begin from cash at the target each would be given today.
+		s.funded = o.Date
+		s.tracks = newTracks()
+		for i := range s.tracks {
+			t := &s.tracks[i]
+			t.held = s.want(t)
+			for j := range t.v {
+				t.v[j] = FundedBase * t.held[j]
+				if opens {
+					t.v[j] *= gross[j] / toOpen[j]
+				}
+			}
+		}
+		return
+	}
+	for i := range s.tracks {
+		t := &s.tracks[i]
+		w := s.want(t)
+		switch {
+		case !r.first || !different(w, t.held):
+			t.v = earn(t.v, gross)
+		case opens:
+			t.v, t.held = tradeAtOpen(t.v, w, gross, toOpen), w
+		default:
+			t.v, t.held = rebalance(earn(t.v, gross), w), w
+		}
+	}
+}
+
+// earn marks positions through a session.
+func earn(v, gross Vec) Vec {
+	for i := range v {
+		v[i] *= gross[i]
+	}
+	return v
+}
+
+// tradeAtOpen marks positions to the open, resets them to a target there,
+// and lets the new positions earn the rest of the session (page 23).
+func tradeAtOpen(v, target, gross, toOpen Vec) Vec {
+	for i := range v {
+		v[i] *= toOpen[i]
+	}
+	v = rebalance(v, target)
+	for i := range v {
+		v[i] *= gross[i] / toOpen[i]
+	}
+	return v
 }
 
 func (s *state) target(m strategy.Model) Vec {
@@ -577,6 +709,7 @@ func (s *state) week(d day.Day, ratio, vti float64) Week {
 	s.flags, s.wt = weekly(ratio, s.flags, w.Weak, w.BondsQualify)
 	w.Flags = s.flags
 	w.Signal = s.wt.Weights()
+	w.Invest = strategy.Invest(w.Signal)
 	return w
 }
 
@@ -601,7 +734,7 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 		active: modelOf(seed.Active), next: modelOf(seed.Active),
 		lastWeek: seed.Date, lastProcessed: seed.Date,
 		exDates: map[day.Day]bool{}, cpi: map[string]float64{},
-		freshFrom: opt.Fresh, wantFresh: !opt.Fresh.IsZero(),
+		fundFrom: opt.Funded,
 	}
 	for _, d := range seed.ExDates {
 		s.exDates[d] = true
@@ -635,7 +768,8 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 		close := market.MonthClose(day.Of(y, m, 1))
 		res.MonthEnds = []MonthEnd{{
 			Date: close, Effective: market.Next(close), Action: Hold,
-			Previous: s.active, Model: s.active, Target: s.target(s.active).Weights(),
+			Previous: s.active, Model: s.active,
+			Target: s.target(s.active).Weights(), Invest: strategy.Invest(s.target(s.active).Weights()),
 			CPIGuided: last.CPIGuided, WeeklyRatio: last.WeeklyRatio,
 			RetCPIGuided: retCPI, RetWeeklyRatio: retWeekly, Gap: gap, Borderline: borderline(gap),
 			Ratio: s.ratios[len(s.ratios)-1], Mean: mean(s.ratios),
@@ -669,6 +803,8 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 	res.Active, res.Next = s.active, s.next
 	res.StockTarget = pct(2 * s.t2[0])
 	res.CPIGuidedTarget, res.WeeklyRatioTarget = s.t2.Weights(), s.t4.Weights()
+	res.CPIGuidedInvest, res.WeeklyRatioInvest = strategy.Invest(res.CPIGuidedTarget), strategy.Invest(res.WeeklyRatioTarget)
+	res.Funded = s.funded
 	res.CPIGuidedHeld, res.WeeklyRatioHeld = s.a.Shares(), s.b.Shares()
 	res.OpenTrade = s.open2
 	res.Week = res.Weeks[len(res.Weeks)-1]
@@ -707,7 +843,7 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 		// The week before the eligible one is complete, so its signal is the
 		// one the review will use. A month-end still ahead of the review can
 		// change which model the strategy follows by then.
-		rd := Ready{Date: res.NextCycle, Signal: s.lastWeek, Changed: different(s.wt, s.t4), Target: s.wt.Weights()}
+		rd := Ready{Date: res.NextCycle, Signal: s.lastWeek, Changed: different(s.wt, s.t4), Target: s.wt.Weights(), Invest: strategy.Invest(s.wt.Weights())}
 		if !monthEndFirst {
 			rd.Model = s.next
 		}
@@ -747,41 +883,9 @@ func seedWeek(seed Seed) Week {
 	w := Week{
 		Date: seed.Date, Ratio: seed.Closes[0] / seed.Closes[2], Flags: seed.Flags,
 		VTI: seed.Closes[0], VTIAvg: mean(vs), TLT: seed.TLT, TLTAvg: mean(ts),
-		Signal: seed.W4.Weights(),
+		Signal: seed.W4.Weights(), Invest: strategy.Invest(seed.W4.Weights()),
 	}
 	w.Weak = w.VTI < w.VTIAvg
 	w.BondsQualify = w.TLT >= w.TLTAvg
 	return w
-}
-
-// Decisions lists the paper accounts' values in the form the performance
-// comparison reads: the snapshot's thirteen month-ends, the snapshot's own
-// date, and every session replayed since.
-func (r Result) Decisions(seed Seed) []strategy.Decision {
-	var out []strategy.Decision
-	for i, v := range seed.Vals {
-		y, m, err := parseMonth(v.Month)
-		if err != nil {
-			continue
-		}
-		d := strategy.Decision{Date: market.MonthClose(day.Of(y, m, 1)), MonthEnd: true, CPIGuided: v.CPIGuided, WeeklyRatio: v.WeeklyRatio}
-		if i == len(seed.Vals)-1 {
-			d.Selected = modelOf(seed.Active)
-		}
-		out = append(out, d)
-	}
-	out = append(out, strategy.Decision{Date: seed.Date, CPIGuided: seed.V2.Sum(), WeeklyRatio: seed.V4.Sum()})
-	chosen := map[day.Day]strategy.Model{}
-	for _, me := range r.MonthEnds {
-		chosen[me.Date] = me.Model
-	}
-	for _, m := range r.Marks {
-		d := strategy.Decision{Date: m.Date, MonthEnd: m.MonthEnd, CPIGuided: m.CPIGuided, WeeklyRatio: m.WeeklyRatio}
-		if m.MonthEnd {
-			d.Selected = chosen[m.Date]
-		}
-		out = append(out, d)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Date < out[j].Date })
-	return out
 }

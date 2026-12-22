@@ -745,9 +745,13 @@ func (s *server) calcWeeklyRatio(w http.ResponseWriter, r *http.Request) {
 	if in.Ratio > 0 {
 		flags = flags.Update(in.Ratio)
 	}
+	// weights is the model's own target, with the stock funds equal, and
+	// invest the investment portfolio's.
+	weights := strategy.WeeklyRatioTarget(flags, in.StocksWeak, in.BondsQualify)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"flags":   flags,
-		"weights": strategy.WeeklyRatioTarget(flags, in.StocksWeak, in.BondsQualify),
+		"weights": weights,
+		"invest":  strategy.Invest(weights),
 	})
 }
 
@@ -821,7 +825,7 @@ func (s *server) restore(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) guide(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", `inline; filename="HHF2026-CPIGuided-WeeklyRatio.pdf"`)
+	w.Header().Set("Content-Disposition", `inline; filename="HHF2026-QQQ70-VTI30-Investor-Guide.pdf"`)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	_, _ = w.Write(s.cfg.Guide)
 }

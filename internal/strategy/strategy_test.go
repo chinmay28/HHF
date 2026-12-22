@@ -132,8 +132,11 @@ func TestWeeklyRatioTarget(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
-		if msg := got.Check(); msg != "" {
+		if msg := got.CheckModel(); msg != "" {
 			t.Errorf("%s: %s", c.name, msg)
+		}
+		if msg := Invest(got).CheckInvest(); msg != "" {
+			t.Errorf("%s, invested: %s", c.name, msg)
 		}
 	}
 }
@@ -177,12 +180,27 @@ func TestWeightsCheck(t *testing.T) {
 		"negative": {VTI: 55, QQQ: 55, GLD: -10},
 	}
 	for name, w := range bad {
-		if w.Check() == "" {
+		if w.CheckModel() == "" {
 			t.Errorf("%s: %+v passed", name, w)
 		}
 	}
-	if msg := SplitStocks(75.9038).Check(); msg != "" {
+	if msg := SplitStocks(75.9038).CheckModel(); msg != "" {
 		t.Errorf("CPIGuided split: %s", msg)
+	}
+	// Unequal stock weights are wrong for a model's own target and right
+	// for the investment portfolio's, and the reverse.
+	model, invest := Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}
+	if model.Check() != "" || invest.Check() != "" {
+		t.Error("a sound target failed the checks every target must pass")
+	}
+	if model.CheckInvest() == "" || invest.CheckModel() == "" {
+		t.Error("a target passed the other kind's check")
+	}
+	if msg := invest.CheckInvest(); msg != "" {
+		t.Errorf("an investment target: %s", msg)
+	}
+	if (Weights{VTI: 27, QQQ: 63, GLD: 5, TLT: 5, BOXX: 5}).CheckInvest() == "" {
+		t.Error("an investment target holding both TLT and BOXX passed")
 	}
 	if got := SplitStocks(70); got != (Weights{VTI: 35, QQQ: 35, GLD: 30}) {
 		t.Errorf("page 2's 70%% example: %+v", got)
@@ -329,8 +347,9 @@ func TestEventsOrder(t *testing.T) {
 
 // Page 4's two first purchases from $10,000, and page 10's from $20,000.
 func TestRebalanceFirstPurchases(t *testing.T) {
-	p := Rebalance(nil, n("10000"), Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, 0)
-	want := map[string]string{"VTI": "4500", "QQQ": "4500", "GLD": "500", "BOXX": "500"}
+	weekly := Invest(Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5})
+	p := Rebalance(nil, n("10000"), weekly, 0)
+	want := map[string]string{"VTI": "2700", "QQQ": "6300", "GLD": "500", "BOXX": "500"}
 	if len(p.Orders) != 4 {
 		t.Fatalf("orders = %+v (TLT has a zero target and no holding: skip it)", p.Orders)
 	}
@@ -343,17 +362,28 @@ func TestRebalanceFirstPurchases(t *testing.T) {
 		t.Errorf("totals = %+v", p)
 	}
 
-	p = Rebalance(nil, n("10000"), SplitStocks(75.9038), 0)
-	want = map[string]string{"VTI": "3795.19", "QQQ": "3795.19", "GLD": "2409.62"}
+	// CPIGuided at its 75.9038% stock target. The three round to a cent
+	// more than $10,000, and gold absorbs it.
+	p = Rebalance(nil, n("10000"), Invest(SplitStocks(75.90383447734932)), 0)
+	want = map[string]string{"VTI": "2277.12", "QQQ": "5313.27", "GLD": "2409.61"}
+	if len(p.Orders) != 3 {
+		t.Fatalf("CPIGuided orders = %+v", p.Orders)
+	}
 	for _, o := range p.Orders {
 		if o.Delta != n(want[o.Symbol]) {
 			t.Errorf("CPIGuided %s: buy %v, want %s", o.Symbol, o.Delta, want[o.Symbol])
 		}
 	}
+	if p.Buys != n("10000") || p.CashAfter != 0 {
+		t.Errorf("CPIGuided totals = %+v", p)
+	}
 
-	p = Rebalance(nil, n("20000"), Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, 0)
-	if p.Orders[0].Target != n("9000") || p.Orders[2].Target != n("1000") {
-		t.Errorf("$20,000: %+v", p.Orders)
+	p = Rebalance(nil, n("20000"), weekly, 0)
+	want = map[string]string{"VTI": "5400", "QQQ": "12600", "GLD": "1000", "BOXX": "1000"}
+	for _, o := range p.Orders {
+		if o.Target != n(want[o.Symbol]) {
+			t.Errorf("$20,000 %s: %v, want %s", o.Symbol, o.Target, want[o.Symbol])
+		}
 	}
 }
 
@@ -380,9 +410,9 @@ func TestRebalanceNeverOverspends(t *testing.T) {
 func TestRebalanceExistingPortfolio(t *testing.T) {
 	// Page 10: gold worth $1,250 against a $1,000 target is a $250 sale.
 	holdings := map[string]dec.D{
-		"VTI": n("8900"), "QQQ": n("8850"), "GLD": n("1250"), "BOXX": n("1000"),
+		"VTI": n("5300"), "QQQ": n("12450"), "GLD": n("1250"), "BOXX": n("1000"),
 	}
-	p := Rebalance(holdings, 0, Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, 0)
+	p := Rebalance(holdings, 0, Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}, 0)
 	by := map[string]Order{}
 	for _, o := range p.Orders {
 		by[o.Symbol] = o
@@ -413,5 +443,52 @@ func TestRebalanceExistingPortfolio(t *testing.T) {
 	p = Rebalance(holdings, 0, SplitStocks(80), 0)
 	if len(p.Orders) != 4 || p.Orders[3].Symbol != "BOXX" || p.Orders[3].Delta != n("-500") {
 		t.Errorf("switch = %+v", p.Orders)
+	}
+}
+
+// The investment portfolio's targets, from the guide's own examples.
+func TestInvest(t *testing.T) {
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+	cases := []struct {
+		name        string
+		model, want Weights
+	}{
+		// Page 2: a 70% stock target is 49% QQQ and 21% VTI.
+		{"70% stocks", SplitStocks(70), Weights{VTI: 21, QQQ: 49, GLD: 30}},
+		// Page 2: 80% stocks and 20% gold of $10,000 is $5,600, $2,400, $2,000.
+		{"80% stocks", SplitStocks(80), Weights{VTI: 24, QQQ: 56, GLD: 20}},
+		// Pages 4, 10 and 29: 90% stocks is 63% QQQ and 27% VTI.
+		{"WeeklyRatio in December", Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}},
+		// Page 7: when stocks are 45%, 31.5% QQQ and 13.5% VTI.
+		{"45% stocks", Weights{VTI: 22.5, QQQ: 22.5, GLD: 50, TLT: 5}, Weights{VTI: 13.5, QQQ: 31.5, GLD: 50, TLT: 5}},
+		{"all gold and defense", Weights{GLD: 95, BOXX: 5}, Weights{GLD: 95, BOXX: 5}},
+		{"all stocks", SplitStocks(100), Weights{VTI: 30, QQQ: 70}},
+	}
+	for _, c := range cases {
+		got := Invest(c.model)
+		if got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+		if msg := got.CheckInvest(); msg != "" {
+			t.Errorf("%s: %s", c.name, msg)
+		}
+		if !near(got.Stocks(), c.model.Stocks()) || got.GLD != c.model.GLD || got.TLT != c.model.TLT || got.BOXX != c.model.BOXX {
+			t.Errorf("%s: only the split of the stock allocation may change: %+v from %+v", c.name, got, c.model)
+		}
+	}
+	// Page 4: CPIGuided's 75.9038% stock target on $10,000 is $2,277.12
+	// VTI and $5,313.27 QQQ.
+	got := Invest(SplitStocks(75.90383447734932))
+	if !near(math.Round(got.VTI*100)/100, 22.77) || !near(math.Round(got.QQQ*100), 5313) || !near(got.VTI+got.QQQ+got.GLD, 100) {
+		t.Errorf("CPIGuided in December: %+v", got)
+	}
+	// A model's own target is the same division at one half.
+	if w := (Weights{VTI: 27, QQQ: 63, GLD: 10}); w.WithQQQ(0.5) != SplitStocks(90) {
+		t.Errorf("WithQQQ(0.5) = %+v", w.WithQQQ(0.5))
+	}
+	// The calculator reports both.
+	r := CPIGuidedTarget(CPIGuidedInputs{Ratio: 1.0871, Mean: 0.9193, Inflation: 3.737685, Prior: 75.904})
+	if r.Changed || r.Weights != SplitStocks(75.904) || r.Invest != Invest(SplitStocks(75.904)) {
+		t.Errorf("November's reading: %+v", r)
 	}
 }

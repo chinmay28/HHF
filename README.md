@@ -61,9 +61,9 @@ Your record is one file, `hhf.json`; **Settings → Backup** downloads a copy.
 |---|---|
 | **Home** | Value, total and unrealized gain, realized gain and income this year, time-weighted and money-weighted return, deepest fall. Holdings against the selected model's target. Alerts for what the strategy needs you to do or enter next. |
 | **Trades** | Buys, sells, dividends (with a reinvested purchase in one step), interest, deposits, withdrawals, fees and splits. A sale can preview its tax under each lot method before you record it. CSV import and export. Open lots. |
-| **Compare** | Your return against HHF2026 on paper, CPIGuided, WeeklyRatio, a 50/50 blend of the two, CPIGuided started on your first day, each fund bought and held, and fixed mixes — with what your own deposits would be worth in each. Drawdown. The guide's simulated history, 2005–2026. |
-| **Tax** | The year netted the way Schedule D does it: short-term, long-term and gold (collectibles, 28%), the $3,000 loss limit, carryovers, wash sales, net investment income tax and state tax. Each lot's tax if sold today against waiting for long-term treatment. A sale simulator. Losses worth harvesting. The guide's switching budget. |
-| **Strategy** | Which model is selected and its target. Both paper models' values, the month-end record with the gap that drives selection, WeeklyRatio's gold steps and trend checks, the dates the rules run on, rebalance orders for your account with the tax each sale adds, a calculator for each model, and the 36-month review. |
+| **Compare** | Your return against paper portfolios begun on your first day — HHF2026, the original equal-weight HHF2026, and each model alone — each fund bought and held, and fixed mixes, with what your own deposits would be worth in each fund. Drawdown. The guide's simulated history, 2005–2026. |
+| **Tax** | The year netted the way Schedule D does it: short-term, long-term and gold (collectibles, 28%), the $3,000 loss limit, carryovers, wash sales, net investment income tax and state tax. Each lot's tax if sold today against waiting for long-term treatment. A sale simulator. Losses worth harvesting. How much extra short-term gain the stock mix's historical lead can absorb. |
+| **Strategy** | Which model is selected and the target to invest in (70% of its stocks in QQQ, 30% in VTI). Both paper models' values, the month-end record with the gap that drives selection, WeeklyRatio's gold steps and trend checks, the dates the rules run on, rebalance orders for your account with the tax each sale adds, a calculator for each model, and the 36-month review with its three comparisons. |
 | **Prices** | Closing prices for the five funds (and opens and dividends on the sessions that need them), by hand, by CSV, in the tracker's observation-log format, or fetched. Monthly CPI. |
 
 ![Compare: the account against the models and the funds](docs/screenshots/compare.jpg)
@@ -118,7 +118,9 @@ phone) or connects to a server you run elsewhere. See
 ## The strategy, and what the app runs
 
 HHF2026 holds whichever of two rule-based models led over the last twelve
-months, switching only when the lead is more than one point:
+months, switching only when the lead is more than one point. Whatever share
+the selected model gives to stocks is invested **70% in QQQ and 30% in VTI**;
+gold, bonds and BOXX are held at the model's own weights.
 
 - **CPIGuided** — a monthly stock-and-gold split set from the VTI/GLD price
   ratio, its 18-month trend and inflation; trades at the next month's first
@@ -127,20 +129,41 @@ months, switching only when the lead is more than one point:
   against gold, with a small bond-or-cash defense when stocks are weak; it
   reads the ratio weekly and trades on a four-week schedule.
 
+The selection itself is made from two **paper accounts**, one per model,
+that hold VTI and QQQ equally and pay 0.10% on every dollar traded. The 70/30
+mix, deposits and withdrawals never enter that comparison.
+
 The full description is the investor guide, included as
-[docs/HHF2026-CPIGuided-WeeklyRatio.pdf](docs/HHF2026-CPIGuided-WeeklyRatio.pdf)
+[docs/HHF2026-QQQ70-VTI30-Investor-Guide.pdf](docs/HHF2026-QQQ70-VTI30-Investor-Guide.pdf)
 and opened from the Strategy page. Two companion documents are in `docs/` as
 supplied: the agent manual and the single-file tracker.
 
-**Names.** The guide and this app say CPIGuided and WeeklyRatio. The agent
-manual and the tracker were written earlier and still call them "Split V2" and
-"V4" (and the hybrid "V5"); the app reads either.
+**Names and editions.** The guide and this app say CPIGuided and WeeklyRatio.
+The agent manual and the tracker in `docs/` were written for the earlier
+edition: they call the models "Split V2" and "V4" (and the hybrid "V5"), and
+they invest the stocks equally. The app takes from them only what the 70/30
+edition leaves unchanged — the paper accounts, their snapshot and the
+observation-log format — and reads either set of names. The guide's own
+70/30 tracker file is not in this repository.
 
 The app runs both models itself. It starts from the manual's snapshot
 (December 18, 2026) and replays every session since from the prices on file,
 so the selected model, its target, and the paper values are always derived,
-never typed in. The replay is a Go port of the reference program in the
-manual, and is tested against that program session by session.
+never typed in. The replay of the two paper accounts is a Go port of the
+reference program in the manual, and is tested against that program session
+by session.
+
+From the day your account is funded the app also runs five **paper
+portfolios** by the guide's trading rules, for the comparisons its review
+asks for: HHF2026 as invested, the original HHF2026 with equal stock funds,
+each model alone at 70/30, and CPIGuided alone with equal stock funds. The
+Compare page draws them; the Strategy page's review sets your account against
+the three the guide names.
+
+The **simulated history** on the Compare page is the guide's: its table of
+results for the 70/30 portfolio, and the month-by-month values of the
+original equal-weight study, which is the only monthly series the supplied
+documents contain.
 
 For this the models need the **five funds' closes** (VTI, QQQ, GLD, TLT,
 BOXX) on the sessions their rules run on — each week's last session, each
