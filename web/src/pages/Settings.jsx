@@ -3,7 +3,7 @@ import { api, bridge, download, openGuide } from '../api.js'
 import { useApp, useLoad, useAction } from '../hooks.js'
 import { Load, PageHead, Status, FileButton, Field } from '../ui/bits.jsx'
 import { METHOD_NAMES } from '../ui/SaleOptions.jsx'
-import { parseNumber } from '../format.js'
+import { parseNumber, today } from '../format.js'
 
 const RATES = [
   ['ordinary', 'Ordinary income and short-term gains'],
@@ -46,7 +46,7 @@ export default function Settings() {
   const other = useAction()
   const android = bridge()
 
-  const backup = () => other.run(async () => `Saved ${await download('/api/backup', 'hhf-backup.json')}.`, { quiet: true })
+  const backup = () => other.run(async () => `Saved ${await download('/api/backup', 'hhf-backup.json', `hhf-backup-${today()}.json`)}.`, { quiet: true })
   const restore = (text, name) => {
     if (!window.confirm(`Replace everything in this app with the contents of ${name}? Download a backup first if you may want the current data back.`)) return
     other.run(async () => {
