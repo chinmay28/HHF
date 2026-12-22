@@ -122,6 +122,12 @@ android {
             // Versions move on purpose, together with the project they were
             // taken from, not whenever lint notices a newer one.
             "GradleDependency",
+            // The same goes for the Android version the app targets: it is
+            // the one the app was built and tested against. Lint raises this
+            // only when the build machine happens to have a newer platform
+            // installed, so the same commit passed on one machine and failed
+            // on another.
+            "OldTargetApi",
         )
     }
 }
