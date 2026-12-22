@@ -740,3 +740,47 @@ func TestHistory(t *testing.T) {
 		t.Errorf("the original table does not match the series: %+v", orig[:4])
 	}
 }
+
+// An account funded before the guide's January 4 launch, in the middle of a
+// month: the portfolios begin on that session at the targets then in force,
+// and the next month-end is an ordinary decision for them.
+func TestFundedMidMonth(t *testing.T) {
+	obs, cpi := loadB(t)
+	start := day.MustParse("2026-12-22")
+	r := Replay(Default(), obs, cpi, day.MustParse("2027-01-29"), Options{Funded: start})
+	if r.Funded != start {
+		t.Fatalf("funded at %s, want %s", r.Funded, start)
+	}
+	var seen int
+	for _, m := range r.Marks {
+		if m.Date < start {
+			if m.Funded != nil {
+				t.Fatalf("%s: funded before the start", m.Date)
+			}
+			continue
+		}
+		f := m.Funded
+		if f == nil {
+			t.Fatalf("%s: no funded portfolios", m.Date)
+		}
+		seen++
+		if m.Date == start {
+			// No opening prices are on file for a mid-month session, so the
+			// first purchase is at its close: worth exactly 100 that day.
+			for _, v := range []float64{f.HHF2026, f.Original, f.CPIGuided, f.WeeklyRatio, f.CPIGuidedEqual} {
+				if !near(v, FundedBase, 1e-9) {
+					t.Fatalf("first mark = %+v", *f)
+				}
+			}
+			continue
+		}
+		// WeeklyRatio stays selected through January, so the strategy is
+		// WeeklyRatio alone, and not CPIGuided alone.
+		if f.HHF2026 != f.WeeklyRatio || f.HHF2026 == f.CPIGuided || f.HHF2026 == f.Original {
+			t.Fatalf("%s: %+v", m.Date, *f)
+		}
+	}
+	if seen < 20 {
+		t.Errorf("only %d sessions marked", seen)
+	}
+}

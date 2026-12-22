@@ -773,3 +773,84 @@ func TestOtherMutations(t *testing.T) {
 		t.Errorf("settings = %+v", doc.Settings)
 	}
 }
+
+// The guide plans a first purchase at the January 4, 2027 open, but an
+// account can be funded on any day. One begun on December 22, 2026 buys the
+// target then in force, is followed by paper portfolios begun the same day,
+// and is reviewed on the guide's date.
+func TestStartingBeforeTheGuidesLaunch(t *testing.T) {
+	doc := store.NewDoc()
+	mustAdd(t, &doc,
+		ledger.Txn{Date: dd("2026-12-22"), Kind: ledger.Deposit, Amount: n("20000")},
+		buy("2026-12-22", "VTI", "15", "358"),
+		buy("2026-12-22", "QQQ", "18", "698"),
+		buy("2026-12-22", "GLD", "3", "329"),
+		buy("2026-12-22", "BOXX", "8", "119.60"),
+	)
+	withYear(t, &doc)
+
+	o, err := BuildOverview(doc, dd("2026-12-22"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Active.Model != strategy.WeeklyRatio || o.Active.Target != (strategy.Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}) {
+		t.Errorf("active = %+v", o.Active)
+	}
+	if strings.Contains(alertTexts(o), "First purchase") || strings.Contains(alertTexts(o), "Nothing is invested") {
+		t.Errorf("alerts:\n%s", alertTexts(o))
+	}
+	// The December 31 decision is an ordinary month-end for this account.
+	o, _ = BuildOverview(doc, dd("2026-12-31"))
+	if !strings.Contains(alertTexts(o), "info/strategy: The 2026-12-31 month-end keeps WeeklyRatio") || !strings.Contains(alertTexts(o), "Nothing to trade at the 2027-01-04 open") {
+		t.Errorf("alerts:\n%s", alertTexts(o))
+	}
+
+	// The review counts whole months, so it falls where the guide puts it.
+	gov := func(asOf string) Governance {
+		t.Helper()
+		v, err := BuildStrategy(doc, dd(asOf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Governance
+	}
+	if g := gov("2026-12-22"); g.Launch != dd("2026-12-22") || g.Months != 0 || g.ReviewBy != dd("2029-12-31") || g.Due {
+		t.Errorf("at the start = %+v", g)
+	}
+	if g := gov("2027-01-04"); g.Months != 1 {
+		t.Errorf("in January = %+v", g)
+	}
+	if g := gov("2029-11-30"); g.Due || g.Months != 35 {
+		t.Errorf("a month early = %+v", g)
+	}
+	if g := gov("2029-12-31"); !g.Due || g.Months != 36 {
+		t.Errorf("at 36 months = %+v", g)
+	}
+
+	// The paper portfolios begin with the account, at 100.
+	p, err := BuildPerformance(doc, dd("2027-01-29"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Curves) == 0 || p.Curves[0].Key != KeyHHF2026 || p.Curves[0].Points[0].Date != dd("2026-12-22") {
+		t.Fatalf("curves = %+v", p.Curves)
+	}
+	g := gov("2027-01-29")
+	if len(g.Checks) != 3 || g.Checks[0].AsOf != dd("2027-01-29") {
+		t.Errorf("checks = %+v", g.Checks)
+	}
+}
+
+func TestReviewStart(t *testing.T) {
+	for _, c := range []struct{ launch, want string }{
+		{"2027-01-04", "2027-01-01"}, // the month's first session
+		{"2027-01-02", "2027-01-01"}, // a Saturday before it
+		{"2027-01-05", "2027-02-01"},
+		{"2026-12-22", "2027-01-01"},
+		{"2026-12-01", "2026-12-01"},
+	} {
+		if got := reviewStart(dd(c.launch)); got != dd(c.want) {
+			t.Errorf("reviewStart(%s) = %s, want %s", c.launch, got, c.want)
+		}
+	}
+}
