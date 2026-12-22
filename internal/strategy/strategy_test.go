@@ -357,6 +357,26 @@ func TestRebalanceFirstPurchases(t *testing.T) {
 	}
 }
 
+func TestRebalanceNeverOverspends(t *testing.T) {
+	// Two 50% targets of $148,396.81 each round up to $74,198.41, a cent
+	// more than there is. The largest target gives the cent back.
+	holdings := map[string]dec.D{"VTI": n("76065.75"), "QQQ": n("72321.06")}
+	p := Rebalance(holdings, n("10"), Weights{VTI: 50, QQQ: 50}, 0)
+	var sum dec.D
+	for _, o := range p.Orders {
+		sum += o.Target
+	}
+	if sum != p.Investable || p.CashAfter != 0 {
+		t.Errorf("targets add up to %v of %v, cash after %v", sum, p.Investable, p.CashAfter)
+	}
+	if p.Orders[0].Target != n("74198.40") || p.Orders[1].Target != n("74198.41") {
+		t.Errorf("targets = %v and %v", p.Orders[0].Target, p.Orders[1].Target)
+	}
+	if p.Sells+n("10") != p.Buys {
+		t.Errorf("buys %v should be sells %v plus the $10 of cash", p.Buys, p.Sells)
+	}
+}
+
 func TestRebalanceExistingPortfolio(t *testing.T) {
 	// Page 10: gold worth $1,250 against a $1,000 target is a $250 sale.
 	holdings := map[string]dec.D{
