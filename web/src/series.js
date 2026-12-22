@@ -25,7 +25,7 @@ const COLOR = {
 }
 
 // The backtest names the same entities in its own spelling.
-const ALIAS = { hhf2026: 'HHF2026', cpiGuided: 'CPIGuided', weeklyRatio: 'WeeklyRatio', vti: 'VTI', qqq: 'QQQ' }
+const ALIAS = { hhf2026: 'HHF2026', cpiGuided: 'CPIGuided', weeklyRatio: 'WeeklyRatio', vti: 'VTI', qqq: 'QQQ', gld: 'GLD' }
 
 const DASHES = ['6 4', '2 4', '10 3 2 3', '1 3', '12 4']
 
@@ -57,6 +57,18 @@ export function styles(keys) {
 }
 
 export const FUNDS = ['VTI', 'QQQ', 'GLD', 'TLT', 'BOXX']
+
+// byAllocation orders holdings for a list or a ring: the largest share
+// first. Equal shares fall back to the second field given (a target, say),
+// then to the funds' usual order, then to the name, so the order is the
+// same every time.
+export function byAllocation(lines, field, then) {
+  const place = (sym) => { const i = FUNDS.indexOf(sym); return i < 0 ? FUNDS.length : i }
+  return [...lines].sort((a, b) => (b[field] || 0) - (a[field] || 0)
+    || (then ? (b[then] || 0) - (a[then] || 0) : 0)
+    || place(a.sym) - place(b.sym)
+    || String(a.sym).localeCompare(String(b.sym)))
+}
 
 // sliceStyle is the color of a holding's slice of the account. The funds
 // that have a hue on the line charts wear it here too. The bond fund, the

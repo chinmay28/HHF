@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, openGuide } from '../api.js'
 import { useApp, useLoad, useAction } from '../hooks.js'
 import { Load, PageHead, Notice, Status, Field, Gain, Key, Tile } from '../ui/bits.jsx'
-import LineChart from '../charts/LineChart.jsx'
+import ZoomChart from '../charts/ZoomChart.jsx'
 import GapBars from '../charts/GapBars.jsx'
 import { money, points, num, fixed, date, shortDate, monthName, dayNumber, weights, parseNumber } from '../format.js'
 
@@ -239,7 +239,7 @@ function Weekly({ s }) {
         </div>
       </div>
       {series[0].points.length > 1 && (
-        <LineChart
+        <ZoomChart
           series={series} format={(v) => fixed(v, 2)} tip={(v) => fixed(v, 4)} height={220}
           refs={steps.length ? [{ y: steps[0].on, label: `first step on ${fixed(steps[0].on, 2)}` }, { y: steps[steps.length - 1].on, label: `fifth step on ${fixed(steps[steps.length - 1].on, 2)}` }] : []}
           label="Weekly VTI to GLD price ratio"

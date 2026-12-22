@@ -116,7 +116,7 @@ small, .sub { color: var(--ink-2); font-size: 13px; }
 }
 .wordmark { font: bold 22px var(--serif); color: var(--brand-ink); letter-spacing: 0.4px; text-decoration: none; }
 .wordmark + span { display: block; font-size: 12px; color: #c4ded6; }
-.asof { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #c4ded6; }
+.asof { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 8px; font-size: 12px; color: #c4ded6; min-width: 0; }
 .asof input {
   background: rgba(255, 255, 255, 0.08); color: #fff; border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 6px; padding: 5px 8px; font: inherit; color-scheme: dark; min-height: 0; width: auto;
@@ -253,6 +253,17 @@ dl.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .tip .line { display: flex; align-items: center; gap: 6px; }
 .tip .line b { font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
 .tip .line span.name { color: var(--ink-2); }
+.chart .brush { fill: var(--ink); opacity: 0.1; }
+.chart svg { user-select: none; -webkit-user-select: none; }
+.zoom { display: grid; gap: 8px; }
+.rangebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.rangebar .chip { padding: 4px 10px; min-height: 30px; }
+.rangebar .chip:disabled { opacity: 0.4; cursor: default; }
+.rangebar .span, .rangebar .steps-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.rangebar label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.rangebar input[type="date"] { min-height: 30px; padding: 2px 8px; font-size: 13px; width: auto; }
+.rangebar .hint { flex-basis: 100%; }
+@media (hover: none) { .rangebar .hint { display: none; } }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ink-2); margin-top: 6px; }
 
 /* allocation: actual against target */

@@ -55,3 +55,15 @@ test('slices of the account', async () => {
   assert.ok(grays.every((c) => c.startsWith('var(--slice-')))
   assert.equal(sliceStyle('SPY').color, sliceStyle('IWM').color)
 })
+
+test('byAllocation puts the largest share first, the same way every time', async () => {
+  const { byAllocation } = await import('../src/series.js')
+  const lines = [
+    { sym: 'VTI', weight: 30, target: 30 }, { sym: 'QQQ', weight: 55, target: 60 }, { sym: 'Cash', weight: 5, target: 0 },
+    { sym: 'GLD', weight: 5, target: 5 }, { sym: 'BOXX', weight: 5, target: 5 }, { sym: 'ARKK', weight: 0, target: 0 }, { sym: 'TLT', weight: 0, target: 0 },
+  ]
+  const copy = JSON.stringify(lines)
+  assert.deepEqual(byAllocation(lines, 'weight', 'target').map((l) => l.sym), ['QQQ', 'VTI', 'GLD', 'BOXX', 'Cash', 'TLT', 'ARKK'])
+  assert.deepEqual(byAllocation(lines, 'target').map((l) => l.sym).slice(0, 4), ['QQQ', 'VTI', 'GLD', 'BOXX'])
+  assert.equal(JSON.stringify(lines), copy) // the list given is left alone
+})

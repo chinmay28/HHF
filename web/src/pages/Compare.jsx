@@ -2,14 +2,15 @@ import { useMemo, useState } from 'react'
 import { useApp, useLoad } from '../hooks.js'
 import { Load, PageHead, Notice, Gain, Key, Tile, toneOf } from '../ui/bits.jsx'
 import Chips, { toggled } from '../ui/Chips.jsx'
-import LineChart from '../charts/LineChart.jsx'
+import ZoomChart, { useChartWindow } from '../charts/ZoomChart.jsx'
+import { cropAll, domainOf, fit, perYear } from '../charts/window.js'
 import { sortSeries, styles } from '../series.js'
-import { money, money0, moneyCompact, pct, signedPct, fixed, date, dayNumber, monthName } from '../format.js'
+import { money, money0, moneyCompact, pct, signedPct, fixed, date, dayNumber, fromDayNumber, monthName } from '../format.js'
 
 // The guide's monthly comparison: the original portfolio, both models alone
 // and VTI.
-const DEFAULT_ON = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'Original']
-const BACKTEST_ON = ['hhf2026', 'weeklyRatio', 'cpiGuided', 'vti', 'qqq']
+const DEFAULT_ON = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'GLD', 'Original']
+const BACKTEST_ON = ['hhf2026', 'weeklyRatio', 'cpiGuided', 'vti', 'qqq', 'gld']
 
 export default function Compare() {
   const { asOf } = useApp()
@@ -42,6 +43,13 @@ function Live({ p }) {
   }, [p])
   const shown = all.filter((s) => on.has(s.key))
   const s = p.stats
+  // One window for both charts here, over every series' dates, so that
+  // hiding a line never moves it.
+  const zoomed = useChartWindow()
+  const domain = useMemo(() => domainOf(all), [all])
+  const win = domain ? fit(zoomed[0], domain) : null
+  const inWindow = useMemo(() => Object.fromEntries(cropAll(all, win, 'return').map((x) => [x.key, x.change])), [all, win])
+  const span = win ? `${date(fromDayNumber(win[0]))} to ${date(fromDayNumber(win[1]))}` : ''
   const hhf = p.curves.find((c) => c.key === 'HHF2026')
   const paper = p.curves.some((c) => c.kind === 'model')
   const dd = [{ key: 'dd', label: 'Your account', color: 'var(--s-account)', points: p.points.map((x) => ({ x: dayNumber(x.date), y: x.drawdown })) }]
@@ -62,24 +70,25 @@ function Live({ p }) {
 
       <div className="card stack">
         <div>
-          <h2>Return since you started</h2>
+          <h2>{win ? `Return, ${span}` : 'Return since you started'}</h2>
           <span className="sub">
-            Each line is the gain on money invested at your start date. Deposits and withdrawals do not move your line.
+            Each line is the gain on money invested {win ? 'on the first day shown' : 'at your start date'}. Deposits and withdrawals do not move your line.
             {paper && ' The strategy lines are paper portfolios begun that day: 70% of stocks in QQQ unless the name says 50/50.'}
           </span>
         </div>
         <Chips items={all} on={on} toggle={(k) => setOn((cur) => toggled(cur, k))} label="Series shown" />
-        <LineChart series={shown} format={(v) => signedPct(v, 0)} tip={(v) => signedPct(v)} zero={0} height={320} legend={false} label="Return since the account's start, by series" />
+        <ZoomChart series={shown} rebase="return" window={zoomed} domain={domain} format={(v) => signedPct(v, 0)} tip={(v) => signedPct(v)} zero={0} height={320} legend={false} label={win ? `Return from ${span}, by series` : "Return since the account's start, by series"} />
         <details>
           <summary>Table</summary>
           <div className="scroll">
             <table>
-              <thead><tr><th>Series</th><th>Return</th><th>Your lead</th><th>Your deposits there would be worth</th></tr></thead>
+              <thead><tr><th>Series</th>{win && <th>In the dates shown</th>}<th>{win ? 'Since you started' : 'Return'}</th><th>Your lead</th><th>Your deposits there would be worth</th></tr></thead>
               <tbody>
-                <tr><td><Key color="var(--s-account)" />Your account</td><td><Gain percent={s.return} /></td><td>–</td><td>{money(s.value)}</td></tr>
+                <tr><td><Key color="var(--s-account)" />Your account</td>{win && <td><WindowGain v={inWindow.account} /></td>}<td><Gain percent={s.return} /></td><td>–</td><td>{money(s.value)}</td></tr>
                 {all.filter((x) => x.curve).map((x) => (
                   <tr key={x.key}>
                     <td><Key color={x.color} dash={x.dash} />{x.label}</td>
+                    {win && <td><WindowGain v={inWindow[x.key]} /></td>}
                     <td><Gain percent={x.curve.return} /></td>
                     <td><Gain percent={x.curve.lead} /></td>
                     <td>{x.curve.hasShadow ? money(x.curve.shadow) : '–'}</td>
@@ -89,7 +98,7 @@ function Live({ p }) {
             </table>
           </div>
           <p className="sub">
-            “Your lead” is your return less that series’ return over the dates both cover. The last column puts each of your
+            {win && `“In the dates shown” is each line’s own gain from ${span}. `}“Your lead” is your return less that series’ return over the dates both cover. The last column puts each of your
             deposits and withdrawals into that fund or mix on the day you made it. Fund and mix lines include dividends; the paper portfolios pay
             0.10% on every dollar traded; none allow for tax.
           </p>
@@ -99,10 +108,16 @@ function Live({ p }) {
       <div className="card">
         <h2>Falls from the high</h2>
         <span className="sub">How far the account stood below its best level so far. Deepest: {pct(s.maxDrawdown)}{s.trough ? ` on ${date(s.trough)}` : ''}.</span>
-        <LineChart series={dd} format={(v) => pct(v, 0)} tip={(v) => pct(v)} zero={0} area height={200} label="Account drawdown from its running high" />
+        <ZoomChart series={dd} window={zoomed} domain={domain} bar={false} format={(v) => pct(v, 0)} tip={(v) => pct(v)} zero={0} area height={200} label="Account drawdown from its running high" />
       </div>
     </>
   )
+}
+
+// WindowGain is a line's gain across the window, or a dash if it has no
+// value there.
+function WindowGain({ v }) {
+  return v === null || v === undefined ? '–' : <Gain percent={v} />
 }
 
 // Backtest is the guide's simulated history, 2005 to 2026: its table of
@@ -121,6 +136,12 @@ function Backtest({ b }) {
     return list.map((s) => ({ ...s, ...st[s.key] }))
   }, [b.series, xs])
   const first = monthName(b.months[0]), last = monthName(b.months[b.months.length - 1])
+  const zoomed = useChartWindow()
+  const domain = useMemo(() => domainOf(all), [all])
+  const win = domain ? fit(zoomed[0], domain) : null
+  const shown = all.filter((s) => on.has(s.key))
+  const cut = useMemo(() => cropAll(shown, win, 'growth', 10000), [shown, win])
+  const span = win ? `${date(fromDayNumber(win[0]))} to ${date(fromDayNumber(win[1]))}` : ''
   const [invested, original] = b.tables || []
 
   return (
@@ -138,10 +159,35 @@ function Backtest({ b }) {
       <div className="card stack">
         <div>
           <h2>The original study, month by month</h2>
-          <span className="sub">{b.note}</span>
+          <span className="sub">
+            {b.note} The line named Original HHF2026 is the strategy itself with the stock funds equal; for HHF2026 as invested the guide
+            gives only the totals in the table above.
+            {b.goldMissing && ` GLD buy and hold is not drawn: its history could not be fetched (${b.goldMissing.split('\n').pop()}).`}
+            {win && ` Shown from ${span}: every line restarts at $10,000 on the first day shown.`}
+          </span>
         </div>
         <Chips items={all} on={on} toggle={(k) => setOn((cur) => toggled(cur, k))} label="Backtest series shown" />
-        <LineChart series={all.filter((s) => on.has(s.key))} format={moneyCompact} tip={money} logScale height={320} legend={false} label="Simulated growth of $10,000 with the stock funds equal, month-ends" />
+        <ZoomChart series={shown} rebase="growth" start={10000} window={zoomed} domain={domain} format={moneyCompact} tip={money} logScale height={320} legend={false} label="Simulated growth of $10,000 with the stock funds equal, month-ends" />
+        {win && (
+          <div className="scroll">
+            <table>
+              <thead><tr><th className="left">{span}</th><th>Gain</th><th>A year, compounded</th><th>$10,000 became</th></tr></thead>
+              <tbody>
+                {cut.filter((x) => x.change !== null).map((x) => {
+                  const yearly = perYear(x.change, win)
+                  return (
+                    <tr key={x.key}>
+                      <td className="left"><Key color={x.color} dash={x.dash} />{x.label}</td>
+                      <td><Gain percent={x.change} /></td>
+                      <td>{yearly === null ? '–' : signedPct(yearly)}</td>
+                      <td>{money0(10000 * (1 + x.change))}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
         {original && (
           <details>
             <summary>Table</summary>

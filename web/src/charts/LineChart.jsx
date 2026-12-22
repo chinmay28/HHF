@@ -12,15 +12,18 @@ import { date as fmtDate, fromDayNumber } from '../format.js'
 //   refs      [{ y, label }] dashed reference lines, named at their end
 //   zero      keep this y value inside the axis (0 for returns, say)
 //   legend    false when the caller draws its own (toggle chips, say)
+//   onSelect  called with [x0, x1] when a span is dragged over with a mouse
+//   onReset   called on a double click
 //
 // The pointer never has to find a line: a crosshair snaps to the nearest
 // date and one tooltip lists every series there. Arrow keys do the same
 // from the keyboard. Several series are named at their ends when the ends
 // sit far enough apart to label without collisions, and by a legend under
 // the chart otherwise; a single series is named by the chart's title.
-export default function LineChart({ series, format, tip, logScale = false, area = false, refs = [], zero, height = 280, label, legend = true }) {
+export default function LineChart({ series, format, tip, logScale = false, area = false, refs = [], zero, height = 280, label, legend = true, onSelect, onReset }) {
   const [ref, width] = useWidth()
-  const [at, setAt] = useState(null) // index into xs, or null
+  const [hover, setAt] = useState(null) // index into xs, or null
+  const [drag, setDrag] = useState(null) // { a, b } in pixels while a span is dragged over
 
   const model = useMemo(() => {
     const drawn = series.filter((s) => s.points.length > 0)
@@ -33,6 +36,9 @@ export default function LineChart({ series, format, tip, logScale = false, area 
   }, [series, refs, zero])
 
   const { drawn, xs, lo, hi } = model
+  // The dates can change under the pointer (a new window, a series hidden),
+  // so the index is held to what is drawn now.
+  const at = hover === null || !xs.length ? null : Math.min(hover, xs.length - 1)
   if (!drawn.length || xs.length < 2) {
     return <div className="chart" ref={ref}><p className="empty">Not enough data to draw yet.</p></div>
   }
@@ -70,9 +76,30 @@ export default function LineChart({ series, format, tip, logScale = false, area 
 
   const path = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.x).toFixed(1)} ${y(p.y).toFixed(1)}`).join('')
 
-  const move = (e) => {
+  const px = (e) => {
     const box = e.currentTarget.getBoundingClientRect()
-    setAt(nearestIndex(xs, x.invert(e.clientX - box.left)))
+    return Math.max(m.left, Math.min(width - m.right, e.clientX - box.left))
+  }
+  const move = (e) => {
+    setAt(nearestIndex(xs, x.invert(px(e))))
+    if (drag) setDrag({ a: drag.a, b: px(e) })
+  }
+  // Only a mouse drags out a span: a finger dragging across a chart is
+  // reading it, or scrolling the page.
+  const down = (e) => {
+    move(e)
+    if (onSelect && e.pointerType === 'mouse' && e.button === 0) {
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      setDrag({ a: px(e), b: px(e) })
+    }
+  }
+  const up = () => {
+    if (!drag) return
+    setDrag(null)
+    if (Math.abs(drag.b - drag.a) < 8) return // a click, not a drag
+    const a = xs[nearestIndex(xs, x.invert(Math.min(drag.a, drag.b)))]
+    const b = xs[nearestIndex(xs, x.invert(Math.max(drag.a, drag.b)))]
+    if (b > a) onSelect([a, b])
   }
   const key = (e) => {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -90,7 +117,9 @@ export default function LineChart({ series, format, tip, logScale = false, area 
       <svg
         width={width} height={H} viewBox={`0 0 ${width} ${H}`} role="img" tabIndex={0}
         aria-label={`${label}. Use the left and right arrow keys to read values.`}
-        onPointerMove={move} onPointerDown={move} onPointerLeave={() => setAt(null)}
+        onPointerMove={move} onPointerDown={down} onPointerUp={up} onPointerCancel={() => setDrag(null)}
+        onPointerLeave={() => { if (!drag) setAt(null) }} onDoubleClick={onReset}
+        style={onSelect ? { cursor: 'crosshair' } : undefined}
         onKeyDown={key} onFocus={() => setAt((v) => v ?? xs.length - 1)} onBlur={() => setAt(null)}
       >
         {ticks.map((t) => (
@@ -132,6 +161,9 @@ export default function LineChart({ series, format, tip, logScale = false, area 
             </g>
           )
         })}
+        {drag && Math.abs(drag.b - drag.a) >= 2 && (
+          <rect className="brush" x={Math.min(drag.a, drag.b)} y={m.top} width={Math.abs(drag.b - drag.a)} height={H - m.bottom - m.top} />
+        )}
         {cx !== null && (
           <g>
             <line className="cross" x1={cx} x2={cx} y1={m.top} y2={H - m.bottom} />

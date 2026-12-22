@@ -784,3 +784,70 @@ func TestFundedMidMonth(t *testing.T) {
 		t.Errorf("only %d sessions marked", seen)
 	}
 }
+
+// goldBars is a GLD history whose month-end closes rise in a straight line
+// from base to end over the backtest's months, with a mid-month close in
+// each month that must be ignored.
+func goldBars(b Backtest, base, end float64) []prices.Bar {
+	bars := []prices.Bar{
+		{Date: day.MustParse("2004-12-30"), Close: base * 2},
+		{Date: day.MustParse("2004-12-31"), Close: base},
+	}
+	for i, m := range b.Months {
+		first := day.MustParse(m + "-01")
+		c := base + (end-base)*float64(i+1)/float64(len(b.Months))
+		bars = append(bars, prices.Bar{Date: first.Add(9), Close: c * 3}, prices.Bar{Date: first.Add(26), Close: c})
+	}
+	return bars
+}
+
+func TestGold(t *testing.T) {
+	b := History()
+	want, ok := b.published(GoldLabel)
+	if !ok || want != 75833 {
+		t.Fatalf("the guide's GLD figure = %v, %v", want, ok)
+	}
+	// 43.80 at the end of 2004; the close that makes $10,000 into $75,833.
+	s, err := Gold(b, goldBars(b, 43.80, 43.80*want/10000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Key != "gld" || len(s.Values) != len(b.Months) {
+		t.Fatalf("series = %s with %d values", s.Key, len(s.Values))
+	}
+	if got := s.Values[len(s.Values)-1]; math.Abs(got-want) > 0.01 {
+		t.Errorf("last value = %v, want %v", got, want)
+	}
+	if first := s.Values[0]; first <= 10000 || first > 10300 {
+		t.Errorf("first value = %v", first)
+	}
+	with := b.With(s)
+	if len(with.Series) != len(b.Series)+1 || len(History().Series) != len(b.Series) {
+		t.Errorf("With changed the embedded backtest: %d, %d", len(with.Series), len(History().Series))
+	}
+
+	// A history that does not end where the guide's does is refused.
+	if _, err := Gold(b, goldBars(b, 43.80, 43.80*want/10000*1.05)); err == nil || !strings.Contains(err.Error(), "where the guide has $75833") {
+		t.Errorf("5%% off: %v", err)
+	}
+	if _, err := Gold(b, goldBars(b, 43.80, 43.80*want/10000*1.02)); err != nil {
+		t.Errorf("2%% off: %v", err)
+	}
+	// So is one with a month missing, or that starts too late.
+	bars := goldBars(b, 43.80, 43.80*want/10000)
+	var holed []prices.Bar
+	for _, bar := range bars {
+		if bar.Date.String()[:7] != "2015-06" {
+			holed = append(holed, bar)
+		}
+	}
+	if _, err := Gold(b, holed); err == nil || !strings.Contains(err.Error(), "no close in 2015-06") {
+		t.Errorf("a missing month: %v", err)
+	}
+	if _, err := Gold(b, bars[2:]); err == nil || !strings.Contains(err.Error(), "2004-12") {
+		t.Errorf("no base: %v", err)
+	}
+	if _, err := Gold(b, nil); err == nil {
+		t.Error("no history at all was accepted")
+	}
+}

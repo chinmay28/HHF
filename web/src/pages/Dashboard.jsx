@@ -1,9 +1,9 @@
 import { useApp, useLoad } from '../hooks.js'
 import { Load, Notice, PageHead, Tile, Gain, toneOf, Key } from '../ui/bits.jsx'
-import LineChart from '../charts/LineChart.jsx'
+import ZoomChart from '../charts/ZoomChart.jsx'
 import { pageHref } from '../App.jsx'
 import Donut from '../charts/Donut.jsx'
-import { FUNDS, sliceStyle } from '../series.js'
+import { FUNDS, sliceStyle, byAllocation } from '../series.js'
 import { money, money0, moneyCompact, signedMoney, signedPct, pct, points, num, date, shortDate, dayNumber, weights, fixed, humanDates } from '../format.js'
 
 export default function Dashboard() {
@@ -92,7 +92,7 @@ function ValueChart({ points: pts }) {
     { key: 'value', label: 'Value', color: 'var(--s-account)', points: pts.map((p) => ({ x: dayNumber(p.date), y: p.value })) },
     { key: 'in', label: 'Net deposits', color: 'var(--s-other)', dash: '6 4', points: pts.map((p) => ({ x: dayNumber(p.date), y: p.netInvested })) },
   ]
-  return <LineChart series={series} format={moneyCompact} tip={money} area label="Account value and net deposits over time" />
+  return <ZoomChart series={series} format={moneyCompact} tip={money} area label="Account value and net deposits over time" />
 }
 
 // Holdings sets what is held beside what the active model's target asks
@@ -102,11 +102,13 @@ function Holdings({ o }) {
   const target = (o.active && o.active.target) || {}
   const held = Object.fromEntries(o.holdings.filter((h) => h.shares > 0).map((h) => [h.symbol, h]))
   const symbols = [...FUNDS.filter((f) => held[f] || target[f] > 0), ...Object.keys(held).filter((s) => !FUNDS.includes(s))]
-  const lines = symbols.map((sym) => ({ sym, weight: held[sym] ? held[sym].weight : 0, target: target[sym] || 0 }))
-  if (o.cashPct > 0.05) lines.push({ sym: 'Cash', weight: o.cashPct, target: 0 })
+  const listed = symbols.map((sym) => ({ sym, weight: held[sym] ? held[sym].weight : 0, target: target[sym] || 0 }))
+  if (o.cashPct > 0.05) listed.push({ sym: 'Cash', weight: o.cashPct, target: 0 })
+  // Largest holding first, in the list and around each ring.
+  const lines = byAllocation(listed, 'weight', 'target')
   const top = Math.min(100, Math.max(10, ...lines.map((l) => Math.max(l.weight, l.target))) * 1.08)
   const hasTarget = lines.some((l) => l.target > 0)
-  const slices = (field) => lines.map((l) => ({ key: l.sym, label: l.sym, value: l[field], color: sliceStyle(l.sym).color }))
+  const slices = (field) => byAllocation(lines, field).map((l) => ({ key: l.sym, label: l.sym, value: l[field], color: sliceStyle(l.sym).color }))
   return (
     <div className="card">
       <h2>Holdings</h2>
@@ -140,7 +142,7 @@ function Holdings({ o }) {
             <tr><th>Fund</th><th>Shares</th><th>Price</th><th>Value</th><th>Cost basis</th><th>Gain</th><th>Return</th></tr>
           </thead>
           <tbody>
-            {o.holdings.filter((h) => h.shares > 0).map((h) => (
+            {byAllocation(o.holdings.filter((h) => h.shares > 0).map((h) => ({ ...h, sym: h.symbol })), 'value').map((h) => (
               <tr key={h.symbol}>
                 <td><b>{h.symbol}</b></td>
                 <td>{num(h.shares, 4)}</td>
