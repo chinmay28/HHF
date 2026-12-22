@@ -12,6 +12,49 @@ Your record lives in one JSON file on your own machine.
 
 *The screenshots show invented prices and trades, not market data or a real account.*
 
+## Quickstart
+
+You need [Go](https://go.dev/dl/) 1.25 or later. Nothing else: the web app is
+already built and embedded.
+
+```bash
+git clone https://github.com/chinmay28/HHF.git
+cd HHF
+go run ./cmd/hhf serve
+```
+
+Open <http://127.0.0.1:8127>, then:
+
+1. **Settings.** Under **Tax rates**, set your own federal and state rates;
+   under **Account**, the lots a sale takes at your broker. Every tax figure
+   in the app is worked out from these.
+2. **Prices → Fetch latest prices.** This brings in closes for VTI, QQQ, GLD,
+   TLT and BOXX, which value your account and move the two paper models on
+   from the guide's snapshot. If the fetch is refused, use **Enter a session**
+   or **Import observation log** on the same page.
+3. **Trades → Add a transaction.** Start with a deposit, then the purchases
+   you made with it (or **Import CSV**). Sales, dividends and the rest go in
+   the same form; a sale can **Preview tax** before you record it.
+4. **Home** now shows your value and profit, **Compare** sets them against the
+   strategy and the funds, and **Strategy** says which model is selected and
+   what to hold.
+
+Come back after each trading day the rules run on — Home's alerts name the
+date and what is missing — and fetch or enter that session's prices.
+
+To make it an app, use "Install" (Chrome, Edge) or "Add to Home Screen"
+(Safari). To use it from your phone, either give the server a password and
+reach it over your network ([Run it](#run-it)), or build the Android app, which
+runs the tracker on the phone itself ([Android](#android); it also needs a JDK
+and the Android SDK):
+
+```bash
+cd apps/android && ./gradlew :app:assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Your record is one file, `hhf.json`; **Settings → Backup** downloads a copy.
+
 ## What it does
 
 | Page | |
