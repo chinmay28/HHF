@@ -43,3 +43,15 @@ test('the equal-weight paper portfolios are their own gray series', () => {
     ['HHF2026', 'CPIGuided', 'Original', 'CPIGuided-equal'],
   )
 })
+
+test('slices of the account', async () => {
+  const { sliceStyle } = await import('../src/series.js')
+  // The three funds with a hue keep it; the rest are grays told apart by
+  // their labels, and anything unknown shares one.
+  assert.equal(sliceStyle('VTI').color, 'var(--s-vti)')
+  assert.equal(sliceStyle('GLD').color, 'var(--s-gld)')
+  const grays = ['TLT', 'BOXX', 'Cash'].map((k) => sliceStyle(k).color)
+  assert.equal(new Set(grays).size, 3)
+  assert.ok(grays.every((c) => c.startsWith('var(--slice-')))
+  assert.equal(sliceStyle('SPY').color, sliceStyle('IWM').color)
+})

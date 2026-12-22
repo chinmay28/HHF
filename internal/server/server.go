@@ -348,6 +348,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		"passwordMin":     auth.MinLength,
 		"signedIn":        s.authed(r),
 		"canFetch":        s.cfg.Fetcher != nil,
+		"priceSources":    s.sources(),
 		"hasGuide":        s.cfg.Guide != nil,
 		"version":         s.cfg.Version,
 	})
@@ -635,7 +636,29 @@ func (s *server) exportPrices(w http.ResponseWriter, r *http.Request) {
 type FetchResult struct {
 	Symbol  string `json:"symbol"`
 	Changed int    `json:"changed"`
-	Error   string `json:"error,omitempty"`
+	// Source names where the bars came from, when the fetcher can say.
+	Source string `json:"source,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// attributed is a fetcher that can say which of its sources answered, as
+// prices.Chain can.
+type attributed interface {
+	FetchFrom(ctx context.Context, symbol string, first, last day.Day) ([]prices.Bar, string, error)
+}
+
+// sourced is a fetcher that can list what it reads from.
+type sourced interface{ Names() []string }
+
+// sources lists where prices are fetched from, in the order asked.
+func (s *server) sources() []string {
+	switch f := s.cfg.Fetcher.(type) {
+	case sourced:
+		return f.Names()
+	case prices.Named:
+		return []string{f.Name()}
+	}
+	return []string{}
 }
 
 func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
@@ -685,8 +708,14 @@ func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
 		if sym == "" {
 			continue
 		}
-		bars, err := s.cfg.Fetcher.Fetch(ctx, sym, req.From, req.To)
 		res := FetchResult{Symbol: sym}
+		var bars []prices.Bar
+		var err error
+		if f, ok := s.cfg.Fetcher.(attributed); ok {
+			bars, res.Source, err = f.FetchFrom(ctx, sym, req.From, req.To)
+		} else {
+			bars, err = s.cfg.Fetcher.Fetch(ctx, sym, req.From, req.To)
+		}
 		if err != nil {
 			res.Error = err.Error()
 		} else {

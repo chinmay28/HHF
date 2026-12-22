@@ -23,3 +23,6 @@ apps/android/.kotlin/
 .DS_Store
 .idea/
 .vscode/
+
+# Output of local browser test scripts.
+/shots/

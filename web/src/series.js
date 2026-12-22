@@ -57,3 +57,13 @@ export function styles(keys) {
 }
 
 export const FUNDS = ['VTI', 'QQQ', 'GLD', 'TLT', 'BOXX']
+
+// sliceStyle is the color of a holding's slice of the account. The funds
+// that have a hue on the line charts wear it here too. The bond fund, the
+// cash-like fund and cash itself are three grays of different lightness,
+// and anything else held shares a fourth: there is no eighth hue, so a
+// slice is always named beside the ring as well.
+const SLICE = { TLT: 'var(--slice-tlt)', BOXX: 'var(--slice-boxx)', Cash: 'var(--slice-cash)' }
+export function sliceStyle(key) {
+  return { color: COLOR[key] || SLICE[key] || 'var(--slice-other)' }
+}

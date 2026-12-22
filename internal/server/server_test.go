@@ -392,6 +392,14 @@ func (s *stubSource) Fetch(_ context.Context, symbol string, first, last day.Day
 	return s.bars[symbol], nil
 }
 
+// namedSource is a stubSource that says what it is.
+type namedSource struct {
+	stubSource
+	name string
+}
+
+func (s *namedSource) Name() string { return s.name }
+
 func TestPrices(t *testing.T) {
 	src := &stubSource{
 		bars: map[string][]prices.Bar{"VTI": {{Date: day.MustParse("2027-01-07"), Close: 365}, {Date: day.MustParse("2027-01-08"), Close: 366}}},
@@ -459,7 +467,35 @@ func TestPrices(t *testing.T) {
 		t.Errorf("backwards range = %d", status)
 	}
 
+	// A chain of sources says which one answered, and the session lists
+	// them in the order they are asked.
+	local := &namedSource{name: "Tickers at 127.0.0.1:8797", stubSource: stubSource{
+		bars: map[string][]prices.Bar{"VTI": {{Date: day.MustParse("2027-01-08"), Close: 367}}},
+		err:  map[string]error{"GLD": errors.New("has nothing for GLD")},
+	}}
+	far := &namedSource{name: "Yahoo Finance", stubSource: stubSource{
+		bars: map[string][]prices.Bar{"GLD": {{Date: day.MustParse("2027-01-08"), Close: 340}}},
+	}}
+	ch := newClient(t, Config{Fetcher: prices.Chain{local, far}})
+	out = ch.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI","GLD"],"from":"2027-01-08"}`)
+	results = out["results"].([]any)
+	if r := results[0].(map[string]any); r["source"] != "Tickers at 127.0.0.1:8797" || r["changed"].(float64) != 1 {
+		t.Errorf("VTI = %v", r)
+	}
+	if r := results[1].(map[string]any); r["source"] != "Yahoo Finance" || r["changed"].(float64) != 1 || r["error"] != nil {
+		t.Errorf("GLD = %v", r)
+	}
+	if len(far.got) != 1 || !strings.HasPrefix(far.got[0], "GLD ") {
+		t.Errorf("the second source was asked for %v", far.got)
+	}
+	if got := ch.mustOK("GET", "/api/session", "")["priceSources"].([]any); len(got) != 2 || got[0] != "Tickers at 127.0.0.1:8797" || got[1] != "Yahoo Finance" {
+		t.Errorf("priceSources = %v", got)
+	}
+
 	off := newClient(t, Config{})
+	if got := off.mustOK("GET", "/api/session", "")["priceSources"].([]any); len(got) != 0 {
+		t.Errorf("priceSources when off = %v", got)
+	}
 	if status, _ := off.do("POST", "/api/prices/fetch", `{}`); status != http.StatusNotImplemented {
 		t.Errorf("fetch when off = %d", status)
 	}

@@ -65,7 +65,22 @@ func TestParseServe(t *testing.T) {
 		t.Errorf("password = %q, err %v", o.Password, err)
 	}
 
+	// Prices come from a Tickers server on this machine first, unless
+	// another is named or it is turned off.
+	if o, _ := parseServe(nil, env("HHF_DATA", "d.json")); o.Tickers != "http://127.0.0.1:8797" {
+		t.Errorf("default tickers = %q", o.Tickers)
+	} else if names := o.sources().Names(); len(names) != 2 || names[0] != "Tickers at 127.0.0.1:8797" || names[1] != "Yahoo Finance" {
+		t.Errorf("sources = %q", names)
+	}
+	if o, err := parseServe([]string{"--tickers", "raspberrypi.local:8797/"}, env("HHF_DATA", "d.json", "HHF_TICKERS", "off")); err != nil || o.Tickers != "http://raspberrypi.local:8797" {
+		t.Errorf("tickers = %q, err %v", o.Tickers, err)
+	}
+	if o, err := parseServe(nil, env("HHF_DATA", "d.json", "HHF_TICKERS", "off")); err != nil || o.Tickers != "" || len(o.sources()) != 1 {
+		t.Errorf("tickers off = %q, err %v", o.Tickers, err)
+	}
+
 	for name, args := range map[string][]string{
+		"bad tickers url":  {"--tickers", "ftp://host"},
 		"bad port":         {"--port", "http"},
 		"port too large":   {"--port", "70000"},
 		"stray argument":   {"extra"},

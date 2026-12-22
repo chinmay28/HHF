@@ -6,7 +6,11 @@
 //	hhf version
 //
 // Each flag has an environment variable (HHF_HOST, HHF_PORT, HHF_DATA,
-// HHF_PASSWORD_FILE, HHF_NO_FETCH). A flag wins over the environment.
+// HHF_PASSWORD_FILE, HHF_TICKERS, HHF_NO_FETCH). A flag wins over the
+// environment.
+//
+// Prices are fetched from a Tickers server if one answers at the address
+// given (by default this machine's port 8797), and otherwise from Yahoo.
 //
 // No password is asked for unless the investor sets one in the app's
 // Settings; it is kept beside the data file (package auth). HHF_PASSWORD
@@ -57,7 +61,9 @@ Flags for serve:
   --port N              port to listen on (default 8127; 0 picks a free one)
   --data FILE           the data file (default: hhf.json in your config directory)
   --password-file FILE  fix the password to the one in FILE
-  --no-fetch            do not fetch prices from the internet
+  --tickers URL         a Tickers server to read prices from first
+                        (default http://127.0.0.1:8797; "off" for none)
+  --no-fetch            do not fetch prices at all
 
 No password is asked for unless you set one, in the app under Settings.
 On any address but this computer's own (127.0.0.1), that means anyone who
@@ -108,6 +114,9 @@ type options struct {
 	Data     string
 	Password string // fixed by the environment or a file; empty if not
 	NoFetch  bool
+	// Tickers is the address of a Tickers server to read prices from
+	// before Yahoo, or empty for none.
+	Tickers string
 	// Names are what the server answers to, besides IP addresses, while
 	// no password is set.
 	Names []string
@@ -143,6 +152,7 @@ func parseServe(args []string, getenv func(string) string) (options, error) {
 	data := fs.String("data", env("HHF_DATA", ""), "")
 	passFile := fs.String("password-file", env("HHF_PASSWORD_FILE", ""), "")
 	noFetch := fs.Bool("no-fetch", truthy(getenv("HHF_NO_FETCH")), "")
+	tickers := fs.String("tickers", env("HHF_TICKERS", prices.TickersDefault), "")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -169,6 +179,13 @@ func parseServe(args []string, getenv func(string) string) (options, error) {
 		return options{}, errors.New("the host cannot be empty")
 	}
 	o.Names = names(getenv("HHF_HOSTS"))
+	switch strings.ToLower(strings.TrimSpace(*tickers)) {
+	case "off", "none", "no", "0", "false":
+	default:
+		if o.Tickers, err = prices.ParseTickersURL(*tickers); err != nil {
+			return options{}, err
+		}
+	}
 	if o.Data == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
@@ -177,6 +194,16 @@ func parseServe(args []string, getenv func(string) string) (options, error) {
 		o.Data = filepath.Join(dir, "hhf", "hhf.json")
 	}
 	return o, nil
+}
+
+// sources are where prices are fetched from, in the order asked: a Tickers
+// server if one is named, then Yahoo.
+func (o options) sources() prices.Chain {
+	var c prices.Chain
+	if o.Tickers != "" {
+		c = append(c, prices.Tickers{BaseURL: o.Tickers})
+	}
+	return append(c, prices.Yahoo{})
 }
 
 // names lists what the server is called: the machine's host name, that
@@ -234,7 +261,7 @@ func serve(ctx context.Context, o options, stdout io.Writer) error {
 		cfg.Hosts = []string{}
 	}
 	if !o.NoFetch {
-		cfg.Fetcher = prices.Yahoo{}
+		cfg.Fetcher = o.sources()
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(o.Host, strconv.Itoa(o.Port)))
 	if err != nil {
@@ -248,6 +275,9 @@ func serve(ctx context.Context, o options, stdout io.Writer) error {
 	// The Android app reads this line to learn the port.
 	fmt.Fprintf(stdout, "hhf %s listening on http://%s\n", version, ln.Addr())
 	fmt.Fprintf(stdout, "data file: %s\n", o.Data)
+	if !o.NoFetch {
+		fmt.Fprintf(stdout, "prices from: %s\n", strings.Join(o.sources().Names(), ", then "))
+	}
 	if !o.Loopback() && !keeper.Required() {
 		fmt.Fprintln(stdout, "no password is set: anyone who can reach this address can read and change the record. Set one in the app, under Settings.")
 	}

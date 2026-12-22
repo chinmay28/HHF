@@ -52,3 +52,17 @@ test('labelsFit', () => {
   assert.equal(s.labelsFit([10, 30, 50]), true)
   assert.equal(s.labelsFit([10, 20, 50]), false)
 })
+
+test('arcPath', () => {
+  // A quarter turn from twelve o'clock: out along the top, round to three
+  // o'clock, in to the inner radius, and back.
+  assert.equal(s.arcPath(50, 50, 40, 20, 0, 0.25),
+    'M 50.00 10.00 A 40 40 0 0 1 90.00 50.00 L 70.00 50.00 A 20 20 0 0 0 50.00 30.00 Z')
+  // More than half a turn takes the long way round.
+  assert.match(s.arcPath(50, 50, 40, 20, 0, 0.75), /A 40 40 0 1 1 10\.00 50\.00/)
+  // A whole ring is two half arcs per radius, not a zero-length arc.
+  const ring = s.arcPath(50, 50, 40, 20, 0, 1)
+  assert.equal((ring.match(/A 40 40/g) || []).length, 2)
+  assert.equal((ring.match(/A 20 20/g) || []).length, 2)
+  assert.ok(!ring.includes('NaN'))
+})
