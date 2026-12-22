@@ -57,28 +57,34 @@ jobs:
           go-version-file: go.mod
       - name: Shellcheck
         run: shellcheck scripts/quickstart.sh
-      - name: Install, on the network behind a password
+      - name: Install, on the network with no password
         run: |
           sudo env "PATH=$PATH" ./scripts/quickstart.sh
           systemctl is-active hhf
           ip=$(hostname -I | cut -d ' ' -f 1)
           curl -fsS "http://$ip:8127/api/health"
-          test "$(curl -s -o /dev/null -w '%{http_code}' "http://$ip:8127/api/txns")" = 401
-          sudo test -s /var/lib/hhf/password
-      - name: Sign in and record a deposit
+          curl -fsS "http://$ip:8127/api/session" | grep -q '"passwordRequired":false'
+          curl -fsS -X POST "http://$ip:8127/api/txns" \
+            -d '{"txns":[{"date":"2026-12-22","kind":"deposit","amount":5000}]}'
+          # A name that is not this machine's is refused while there is no password.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "http://$ip:8127/api/txns")" = 403
+      - name: Upgrade in place keeps the record and copies it aside
         run: |
-          pw=$(sudo cat /var/lib/hhf/password)
-          curl -fsS -c jar -X POST http://127.0.0.1:8127/api/login -d "{\"password\":\"$pw\"}"
-          curl -fsS -b jar -X POST http://127.0.0.1:8127/api/txns \
-            -d '{"txns":[{"date":"2027-01-04","kind":"deposit","amount":5000}]}'
-      - name: Upgrade in place keeps the record, the password and a copy
-        run: |
-          before=$(sudo sha256sum /var/lib/hhf/password)
           sudo env "PATH=$PATH" ./scripts/quickstart.sh
-          test "$before" = "$(sudo sha256sum /var/lib/hhf/password)"
-          curl -fsS -b jar http://127.0.0.1:8127/api/txns | grep -q '"cash":5000'
+          curl -fsS http://127.0.0.1:8127/api/txns | grep -q '"cash":5000'
           sudo sh -c 'ls /var/lib/hhf/backups/hhf-*.json'
-      - name: For this machine only, it needs no password and stays that way
+      - name: A password set in Settings is asked for, and survives an upgrade
+        run: |
+          curl -fsS -c jar -X POST http://127.0.0.1:8127/api/password -d '{"password":"correct horse"}'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8127/api/txns)" = 401
+          sudo test -s /var/lib/hhf/hhf.auth.json
+          test "$(sudo stat -c '%a %U' /var/lib/hhf/hhf.auth.json)" = "600 hhf"
+          sudo env "PATH=$PATH" ./scripts/quickstart.sh
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8127/api/txns)" = 401
+          curl -fsS -b jar http://127.0.0.1:8127/api/txns | grep -q '"cash":5000'
+          curl -fsS -b jar -X POST http://127.0.0.1:8127/api/password -d '{"current":"correct horse","password":""}'
+          curl -fsS http://127.0.0.1:8127/api/txns | grep -q '"cash":5000'
+      - name: For this machine only, and it stays that way
         run: |
           sudo env "PATH=$PATH" HOST=127.0.0.1 ./scripts/quickstart.sh
           curl -fsS http://127.0.0.1:8127/api/txns | grep -q '"cash":5000'

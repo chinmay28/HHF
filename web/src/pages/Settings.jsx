@@ -75,6 +75,8 @@ export default function Settings() {
           <Status action={other} />
         </div>
 
+        {session.passwordManaged && <PasswordCard session={session} reload={reloadSession} />}
+
         <div className="card stack">
           <h2>About</h2>
           <dl className="facts">
@@ -90,6 +92,68 @@ export default function Settings() {
         </div>
       </div>
     </>
+  )
+}
+
+// PasswordCard sets, changes or removes the optional password. There is
+// none unless the investor wants one; it is shown only where the server
+// lets Settings manage it (not in the Android app, which has its own).
+function PasswordCard({ session, reload }) {
+  const action = useAction()
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [again, setAgain] = useState('')
+  const has = session.passwordRequired
+  const min = session.passwordMin || 8
+  const insecure = typeof window !== 'undefined' && window.location.protocol !== 'https:'
+
+  const send = (password, message) => action.run(async () => {
+    await api.post('/api/password', { current, password })
+    setCurrent(''); setNext(''); setAgain('')
+    reload()
+    return message
+  }, { quiet: true })
+  const save = (e) => {
+    e.preventDefault()
+    send(next, has ? 'Password changed. Other devices have been signed out.' : 'Password set. Other devices will be asked for it.')
+  }
+  const remove = () => {
+    if (!window.confirm('Remove the password? Anyone who can reach this address will be able to read and change your record.')) return
+    send('', 'Password removed.')
+  }
+  const mismatch = again !== '' && next !== again
+  const ready = [...next].length >= min && next === again && (!has || current !== '')
+
+  return (
+    <form className="card stack" onSubmit={save}>
+      <div>
+        <h2>Password</h2>
+        <span className="sub">
+          {has
+            ? 'A password is set: this app asks for it once on each device.'
+            : 'Optional. No password is set, so anyone who can reach this address can read and change your record. Set one if other people use your network.'}
+        </span>
+      </div>
+      <div className="form">
+        {has && (
+          <Field label="Current password">
+            <input type="password" value={current} autoComplete="current-password" onChange={(e) => setCurrent(e.target.value)} />
+          </Field>
+        )}
+        <Field label={has ? 'New password' : 'Password'} hint={`At least ${min} characters.`}>
+          <input type="password" value={next} autoComplete="new-password" onChange={(e) => setNext(e.target.value)} />
+        </Field>
+        <Field label="Repeat it" hint={mismatch ? 'The two do not match.' : undefined}>
+          <input type="password" value={again} autoComplete="new-password" onChange={(e) => setAgain(e.target.value)} />
+        </Field>
+      </div>
+      {insecure && <span className="sub">This page is on plain http, so the password crosses your network unencrypted. That is acceptable on a home network you trust.</span>}
+      <div className="row">
+        <button type="submit" disabled={action.busy || !ready}>{has ? 'Change password' : 'Set password'}</button>
+        {has && <button type="button" className="plain" onClick={remove} disabled={action.busy || current === ''}>Remove password</button>}
+      </div>
+      <Status action={action} />
+    </form>
   )
 }
 

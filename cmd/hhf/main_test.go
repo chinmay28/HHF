@@ -42,9 +42,14 @@ func TestParseServe(t *testing.T) {
 		t.Errorf("default data = %q, err %v", o.Data, err)
 	}
 
-	// Anything but loopback needs a password.
-	if _, err := parseServe([]string{"--host", "0.0.0.0"}, env("HHF_DATA", "d.json")); err == nil || !strings.Contains(err.Error(), "password") {
-		t.Errorf("an open listener with no password: %v", err)
+	// Any address is served without a password: setting one is the
+	// investor's choice, made in Settings and kept beside the record.
+	o, err = parseServe([]string{"--host", "0.0.0.0"}, env("HHF_DATA", "/var/lib/hhf/hhf.json", "HHF_HOSTS", " hhf.example.com, ,nas "))
+	if err != nil || o.Password != "" || o.Loopback() || o.AuthFile() != "/var/lib/hhf/hhf.auth.json" {
+		t.Errorf("options = %+v, auth file %q, err %v", o, o.AuthFile(), err)
+	}
+	if n := len(o.Names); n < 2 || o.Names[n-2] != "hhf.example.com" || o.Names[n-1] != "nas" {
+		t.Errorf("names = %q", o.Names)
 	}
 	o, err = parseServe([]string{"--host", "0.0.0.0"}, env("HHF_DATA", "d.json", "HHF_PASSWORD", "s3cret"))
 	if err != nil || o.Password != "s3cret" || o.Loopback() {
@@ -97,6 +102,13 @@ type lineWriter struct {
 	buf   bytes.Buffer
 	first chan string
 	once  sync.Once
+}
+
+// String is everything written so far.
+func (w *lineWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
@@ -160,5 +172,71 @@ func TestServe(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the server did not stop")
+	}
+}
+
+// On a network address with no password the server says so and serves; a
+// password set through the API is then in force, is kept beside the
+// record, and survives a restart.
+func TestServeWithAPasswordSetInSettings(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "hhf.json")
+	opt := options{Host: "0.0.0.0", Port: 0, Data: data, NoFetch: true, Names: []string{}}
+	start := func() (url string, said func() string, stop func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		out := &lineWriter{first: make(chan string, 1)}
+		done := make(chan error, 1)
+		go func() { done <- serve(ctx, opt, out) }()
+		var line string
+		select {
+		case line = <-out.first:
+		case err := <-done:
+			t.Fatalf("serve returned early: %v", err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the server did not start")
+		}
+		port := line[strings.LastIndex(line, ":")+1:]
+		return "http://127.0.0.1:" + strings.TrimSpace(port), out.String, func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("shutdown: %v", err)
+			}
+		}
+	}
+	status := func(method, url, body string) int {
+		req, _ := http.NewRequest(method, url, strings.NewReader(body))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	url, said, stop := start()
+	if code := status("GET", url+"/api/overview", ""); code != 200 {
+		t.Fatalf("overview with no password = %d", code)
+	}
+	if code := status("POST", url+"/api/password", `{"password":"correct horse"}`); code != 200 {
+		t.Fatalf("setting a password = %d", code)
+	}
+	if code := status("GET", url+"/api/overview", ""); code != http.StatusUnauthorized {
+		t.Fatalf("overview once a password is set = %d", code)
+	}
+	stop()
+	if !strings.Contains(said(), "no password is set") {
+		t.Errorf("the server did not say it was open: %q", said())
+	}
+	info, err := os.Stat(opt.AuthFile())
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("password file: %v, %v", info, err)
+	}
+
+	url, said, stop = start()
+	defer stop()
+	if code := status("GET", url+"/api/overview", ""); code != http.StatusUnauthorized {
+		t.Errorf("overview after a restart = %d", code)
+	}
+	if strings.Contains(said(), "no password is set") {
+		t.Errorf("the server called itself open: %q", said())
 	}
 }
