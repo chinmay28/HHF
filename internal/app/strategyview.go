@@ -16,8 +16,8 @@ import (
 type Governance struct {
 	// Launch is the first transaction's date, or zero before there is one.
 	Launch day.Day `json:"launch"`
-	// Months counts the months of the review so far, the first whole one as
-	// month one: see reviewStart.
+	// Months counts the months of the review so far, the one the account
+	// was funded in as month one: see reviewStart.
 	Months   int `json:"months"`
 	Switches int `json:"switches"`
 	// ReviewBy is the month-end close of the 36th month.
@@ -64,16 +64,12 @@ var reviewChecks = []struct{ key, tests string }{
 }
 
 // reviewStart is the first day of the first month that counts toward the
-// 36: the launch month when the account was funded by that month's first
-// session, as in the guide's January 4, 2027 launch (review at the December
-// 2029 month-end), and otherwise the month after. An account funded in the
-// middle of December 2026 is therefore reviewed on the same date, after 36
-// whole months, not a part-month early.
+// 36: the month the account was funded in, whatever the day. The guide's
+// January 4, 2027 launch is reviewed at the December 2029 month-end, and an
+// account funded on December 22, 2026 at the November 2029 month-end
+// (page 21).
 func reviewStart(launch day.Day) day.Day {
 	y, m, _ := launch.Date()
-	if market.OnOrAfter(launch) > market.MonthOpen(launch) {
-		m++
-	}
 	return day.Of(y, m, 1)
 }
 

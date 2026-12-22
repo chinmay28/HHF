@@ -805,7 +805,8 @@ func TestStartingBeforeTheGuidesLaunch(t *testing.T) {
 		t.Errorf("alerts:\n%s", alertTexts(o))
 	}
 
-	// The review counts whole months, so it falls where the guide puts it.
+	// The month of funding is month one, so the review falls where the
+	// guide puts it for a December 2026 start: the November 2029 month-end.
 	gov := func(asOf string) Governance {
 		t.Helper()
 		v, err := BuildStrategy(doc, dd(asOf))
@@ -814,16 +815,16 @@ func TestStartingBeforeTheGuidesLaunch(t *testing.T) {
 		}
 		return v.Governance
 	}
-	if g := gov("2026-12-22"); g.Launch != dd("2026-12-22") || g.Months != 0 || g.ReviewBy != dd("2029-12-31") || g.Due {
+	if g := gov("2026-12-22"); g.Launch != dd("2026-12-22") || g.Months != 1 || g.ReviewBy != dd("2029-11-30") || g.Due {
 		t.Errorf("at the start = %+v", g)
 	}
-	if g := gov("2027-01-04"); g.Months != 1 {
+	if g := gov("2027-01-04"); g.Months != 2 {
 		t.Errorf("in January = %+v", g)
 	}
-	if g := gov("2029-11-30"); g.Due || g.Months != 35 {
+	if g := gov("2029-10-31"); g.Due || g.Months != 35 {
 		t.Errorf("a month early = %+v", g)
 	}
-	if g := gov("2029-12-31"); !g.Due || g.Months != 36 {
+	if g := gov("2029-11-30"); !g.Due || g.Months != 36 {
 		t.Errorf("at 36 months = %+v", g)
 	}
 
@@ -845,8 +846,8 @@ func TestReviewStart(t *testing.T) {
 	for _, c := range []struct{ launch, want string }{
 		{"2027-01-04", "2027-01-01"}, // the month's first session
 		{"2027-01-02", "2027-01-01"}, // a Saturday before it
-		{"2027-01-05", "2027-02-01"},
-		{"2026-12-22", "2027-01-01"},
+		{"2027-01-05", "2027-01-01"},
+		{"2026-12-22", "2026-12-01"}, // the guide's own start
 		{"2026-12-01", "2026-12-01"},
 	} {
 		if got := reviewStart(dd(c.launch)); got != dd(c.want) {

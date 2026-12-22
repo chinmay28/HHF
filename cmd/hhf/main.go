@@ -6,8 +6,13 @@
 //	hhf version
 //
 // Each flag has an environment variable (HHF_HOST, HHF_PORT, HHF_DATA,
-// HHF_PASSWORD_FILE, HHF_NO_FETCH), and the password itself can be given in
-// HHF_PASSWORD. A flag wins over the environment.
+// HHF_PASSWORD_FILE, HHF_NO_FETCH). A flag wins over the environment.
+//
+// No password is asked for unless the investor sets one in the app's
+// Settings; it is kept beside the data file (package auth). HHF_PASSWORD
+// or a password file fixes one from outside instead, as the Android app
+// does. HHF_HOSTS names the server for the check package server makes
+// while no password is set.
 package main
 
 import (
@@ -27,6 +32,7 @@ import (
 	"time"
 
 	"github.com/chinmay28/HHF/docs"
+	"github.com/chinmay28/HHF/internal/auth"
 	"github.com/chinmay28/HHF/internal/hostenv"
 	"github.com/chinmay28/HHF/internal/prices"
 	"github.com/chinmay28/HHF/internal/server"
@@ -50,11 +56,15 @@ Flags for serve:
   --host ADDR           address to listen on (default 127.0.0.1)
   --port N              port to listen on (default 8127; 0 picks a free one)
   --data FILE           the data file (default: hhf.json in your config directory)
-  --password-file FILE  read the password from FILE
+  --password-file FILE  fix the password to the one in FILE
   --no-fetch            do not fetch prices from the internet
 
-A password (HHF_PASSWORD or --password-file) is required to listen on
-anything other than this computer's own loopback address.
+No password is asked for unless you set one, in the app under Settings.
+On any address but this computer's own (127.0.0.1), that means anyone who
+can reach the port can read and change the record. HHF_PASSWORD or
+--password-file fixes a password instead, which Settings then cannot
+change. With no password, the server answers to its IP address and its
+host name; HHF_HOSTS adds other names, separated by commas.
 `
 
 func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -96,8 +106,17 @@ type options struct {
 	Host     string
 	Port     int
 	Data     string
-	Password string
+	Password string // fixed by the environment or a file; empty if not
 	NoFetch  bool
+	// Names are what the server answers to, besides IP addresses, while
+	// no password is set.
+	Names []string
+}
+
+// AuthFile is where a password set in Settings is kept: beside the record,
+// hhf.json's as hhf.auth.json.
+func (o options) AuthFile() string {
+	return strings.TrimSuffix(o.Data, filepath.Ext(o.Data)) + ".auth.json"
 }
 
 // Loopback reports whether the server listens only on this machine.
@@ -109,8 +128,7 @@ func (o options) Loopback() bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// parseServe settles the options from flags and environment, and refuses a
-// combination that would put the record on a network unprotected.
+// parseServe settles the options from flags and environment.
 func parseServe(args []string, getenv func(string) string) (options, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -150,9 +168,7 @@ func parseServe(args []string, getenv func(string) string) (options, error) {
 	if o.Host == "" {
 		return options{}, errors.New("the host cannot be empty")
 	}
-	if !o.Loopback() && o.Password == "" {
-		return options{}, fmt.Errorf("listening on %s would let anyone who can reach it read and change the record; set a password (HHF_PASSWORD or --password-file), or listen on 127.0.0.1", o.Host)
-	}
+	o.Names = names(getenv("HHF_HOSTS"))
 	if o.Data == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
@@ -161,6 +177,24 @@ func parseServe(args []string, getenv func(string) string) (options, error) {
 		o.Data = filepath.Join(dir, "hhf", "hhf.json")
 	}
 	return o, nil
+}
+
+// names lists what the server is called: the machine's host name, that
+// name on the local network (.local), and any others given.
+func names(extra string) []string {
+	out := []string{}
+	if h, err := os.Hostname(); err == nil && h != "" {
+		out = append(out, h)
+		if !strings.Contains(h, ".") {
+			out = append(out, h+".local")
+		}
+	}
+	for _, n := range strings.Split(extra, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func truthy(s string) bool {
@@ -179,13 +213,25 @@ func serve(ctx context.Context, o options, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// A password fixed from outside stands; otherwise it is the investor's
+	// to set, or not, in Settings.
+	keeper := auth.Fixed(o.Password)
+	if o.Password == "" {
+		if keeper, err = auth.Open(o.AuthFile()); err != nil {
+			return err
+		}
+	}
 	cfg := server.Config{
 		Store:        st,
 		Static:       web.FS(),
 		Guide:        docs.Guide,
-		Password:     o.Password,
+		Auth:         keeper,
 		LoopbackOnly: o.Loopback(),
+		Hosts:        o.Names,
 		Version:      version,
+	}
+	if cfg.Hosts == nil {
+		cfg.Hosts = []string{}
 	}
 	if !o.NoFetch {
 		cfg.Fetcher = prices.Yahoo{}
@@ -202,6 +248,9 @@ func serve(ctx context.Context, o options, stdout io.Writer) error {
 	// The Android app reads this line to learn the port.
 	fmt.Fprintf(stdout, "hhf %s listening on http://%s\n", version, ln.Addr())
 	fmt.Fprintf(stdout, "data file: %s\n", o.Data)
+	if !o.Loopback() && !keeper.Required() {
+		fmt.Fprintln(stdout, "no password is set: anyone who can reach this address can read and change the record. Set one in the app, under Settings.")
+	}
 
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()

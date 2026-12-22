@@ -8,22 +8,23 @@
 // that is not there, 401 when a password is set and the caller has not
 // given it.
 //
-// Three things guard a record of someone's finances behind a local port:
+// These guard a record of someone's finances behind a port:
 //
-//   - A password, if one is configured, checked on every API call.
+//   - A password, if one is set, checked on every API call. None is set by
+//     default; the investor may set one in Settings (package auth).
 //   - On a loopback listener, requests must name a loopback host, which
 //     stops a web page from reaching the server through a DNS name it
 //     points at 127.0.0.1.
+//   - On a network listener with no password, requests must name the
+//     server by an IP address or by one of its own names, for the same
+//     reason: a page elsewhere cannot then read the record through a DNS
+//     name of its own.
 //   - A request that changes anything must come from the server's own
 //     pages: one whose Origin is another site is refused.
 package server
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -36,6 +37,7 @@ import (
 	"time"
 
 	"github.com/chinmay28/HHF/internal/app"
+	"github.com/chinmay28/HHF/internal/auth"
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/dec"
 	"github.com/chinmay28/HHF/internal/ledger"
@@ -54,14 +56,23 @@ type Config struct {
 	Static fs.FS
 	// Guide is the investor guide PDF, served at /guide.pdf. Nil serves none.
 	Guide []byte
-	// Password, if not empty, must be given (POST /api/login) before any
-	// other API call is answered.
+	// Auth keeps the password, if there is one: while it requires one, it
+	// must be given (POST /api/login) before any other API call is
+	// answered. Nil means Password decides.
+	Auth *auth.Keeper
+	// Password is a fixed password, used when Auth is nil. Empty means none
+	// is required and none can be set.
 	Password string
 	// Fetcher fetches prices on request. Nil turns the feature off.
 	Fetcher prices.Source
 	// LoopbackOnly says the listener is bound to a loopback address, so
 	// requests naming any other host are refused.
 	LoopbackOnly bool
+	// Hosts, if not nil, are the names this server answers to while no
+	// password is required, besides localhost and any IP address. It is
+	// not consulted when LoopbackOnly is set or a password is in force.
+	// Nil accepts any name.
+	Hosts []string
 	// Version is reported by /api/health.
 	Version string
 	// Now is the clock, for tests; time.Now if nil.
@@ -75,20 +86,15 @@ const SessionCookie = "hhf_session"
 // largest thing sent.
 const maxBody = 32 << 20
 
-// SessionToken is the value of the session cookie for a password. It is
-// derived, not stored, so a server restart does not log anyone out, and a
-// client that knows the password (the Android app, which chose it) can set
-// the cookie itself.
-func SessionToken(password string) string {
-	mac := hmac.New(sha256.New, []byte(password))
-	mac.Write([]byte("hhf-session-v1"))
-	return hex.EncodeToString(mac.Sum(nil))
-}
+// SessionToken is the value of the session cookie for a fixed password: a
+// client that chose the password (the Android app) can set the cookie
+// itself.
+func SessionToken(password string) string { return auth.FixedToken(password) }
 
 type server struct {
-	cfg   Config
-	token string
-	mux   *http.ServeMux
+	cfg  Config
+	auth *auth.Keeper
+	mux  *http.ServeMux
 }
 
 // New returns the handler for a configuration.
@@ -96,9 +102,9 @@ func New(cfg Config) http.Handler {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	s := &server{cfg: cfg, mux: http.NewServeMux()}
-	if cfg.Password != "" {
-		s.token = SessionToken(cfg.Password)
+	s := &server{cfg: cfg, auth: cfg.Auth, mux: http.NewServeMux()}
+	if s.auth == nil {
+		s.auth = auth.Fixed(cfg.Password)
 	}
 	s.routes()
 	return s.guard(s.mux)
@@ -108,6 +114,7 @@ func (s *server) routes() {
 	m := s.mux
 	m.HandleFunc("GET /api/health", s.health)
 	m.HandleFunc("GET /api/session", s.session)
+	m.HandleFunc("POST /api/password", s.password)
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/logout", s.logout)
 
@@ -188,12 +195,39 @@ func isLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// named reports whether a request's Host is one this server answers to
+// without a password: localhost, an IP address, or a name in Hosts.
+func (s *server) named(hostport string) bool {
+	if s.cfg.Hosts == nil {
+		return true
+	}
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	if strings.EqualFold(host, "localhost") || net.ParseIP(host) != nil {
+		return true
+	}
+	for _, name := range s.cfg.Hosts {
+		if name != "" && strings.EqualFold(host, strings.TrimSuffix(name, ".")) {
+			return true
+		}
+	}
+	return false
+}
+
 // guard applies the checks described in the package comment before any
 // handler runs.
 func (s *server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.LoopbackOnly && !isLoopbackHost(r.Host) {
 			fail(w, http.StatusForbidden, "this server answers only to localhost")
+			return
+		}
+		required := s.auth.Required()
+		if !s.cfg.LoopbackOnly && !required && !s.named(r.Host) {
+			fail(w, http.StatusForbidden, "with no password set, this server answers only to its IP address or its own name: open it by IP address, or set a password in Settings")
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
@@ -214,12 +248,12 @@ func (s *server) guard(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
-			if s.token != "" && !open[r.URL.Path] && !s.authed(r) {
+			if required && !open[r.URL.Path] && !s.authed(r) {
 				fail(w, http.StatusUnauthorized, "sign in first")
 				return
 			}
 		}
-		if r.URL.Path == "/guide.pdf" && s.token != "" && !s.authed(r) {
+		if r.URL.Path == "/guide.pdf" && required && !s.authed(r) {
 			fail(w, http.StatusUnauthorized, "sign in first")
 			return
 		}
@@ -229,9 +263,6 @@ func (s *server) guard(next http.Handler) http.Handler {
 }
 
 func (s *server) authed(r *http.Request) bool {
-	if s.token == "" {
-		return true
-	}
 	given := ""
 	if c, err := r.Cookie(SessionCookie); err == nil {
 		given = c.Value
@@ -239,7 +270,7 @@ func (s *server) authed(r *http.Request) bool {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		given = strings.TrimPrefix(h, "Bearer ")
 	}
-	return subtle.ConstantTimeCompare([]byte(given), []byte(s.token)) == 1
+	return s.auth.Valid(given)
 }
 
 // writeJSON sends v with a status.
@@ -311,11 +342,14 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"passwordRequired": s.token != "",
-		"signedIn":         s.authed(r),
-		"canFetch":         s.cfg.Fetcher != nil,
-		"hasGuide":         s.cfg.Guide != nil,
-		"version":          s.cfg.Version,
+		"passwordRequired": s.auth.Required(),
+		// Whether Settings can set, change or remove the password.
+		"passwordManaged": s.auth.Managed(),
+		"passwordMin":     auth.MinLength,
+		"signedIn":        s.authed(r),
+		"canFetch":        s.cfg.Fetcher != nil,
+		"hasGuide":        s.cfg.Guide != nil,
+		"version":         s.cfg.Version,
 	})
 }
 
@@ -326,30 +360,87 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if s.token == "" {
-		writeJSON(w, http.StatusOK, map[string]bool{"signedIn": true})
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(SessionToken(req.Password)), []byte(s.token)) != 1 {
-		// Slow a guesser down without holding a lock.
-		select {
-		case <-time.After(700 * time.Millisecond):
-		case <-r.Context().Done():
-		}
+	token, ok := s.auth.Login(req.Password)
+	if !ok {
+		slow(r)
 		fail(w, http.StatusUnauthorized, "that is not the password")
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: SessionCookie, Value: s.token, Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil, MaxAge: 180 * 24 * 3600,
-	})
+	if token != "" {
+		s.setCookie(w, r, token)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"signedIn": true})
 }
 
-func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+// slow holds a wrong guess up for a moment, without holding a lock.
+func slow(r *http.Request) {
+	select {
+	case <-time.After(700 * time.Millisecond):
+	case <-r.Context().Done():
+	}
+}
+
+func (s *server) setCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookie, Value: token, Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: r.TLS != nil, MaxAge: 180 * 24 * 3600,
+	})
+}
+
+func clearCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	clearCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"signedIn": false})
+}
+
+// password sets, changes or removes the password: {"password": "…"} sets
+// one, and an empty one removes it. While a password is in force the
+// caller is already signed in (the guard saw to that) and must also give
+// it as "current", so an unattended signed-in browser is not enough to
+// change it. The caller stays signed in; every other session ends.
+func (s *server) password(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Current  string `json:"current"`
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if !s.auth.Managed() {
+		fail(w, http.StatusConflict, auth.ErrFixed.Error())
+		return
+	}
+	if s.auth.Required() {
+		if _, ok := s.auth.Login(req.Current); !ok {
+			slow(r)
+			fail(w, http.StatusForbidden, "that is not the current password")
+			return
+		}
+	}
+	if req.Password == "" {
+		if err := s.auth.Clear(); err != nil {
+			fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		clearCookie(w)
+		writeJSON(w, http.StatusOK, map[string]bool{"passwordRequired": false})
+		return
+	}
+	token, err := s.auth.Set(req.Password)
+	switch {
+	case errors.Is(err, auth.ErrTooShort):
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	case err != nil:
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.setCookie(w, r, token)
+	writeJSON(w, http.StatusOK, map[string]bool{"passwordRequired": true})
 }
 
 func (s *server) overview(w http.ResponseWriter, r *http.Request) {

@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { api } from '../api.js'
 
-// Login asks for the server's password. It is shown only when the server
-// was started with one and this browser has no session yet.
+// Login asks for the password. It is shown only when one has been set (in
+// Settings, or by whoever started the server) and this browser has no
+// session yet.
 export default function Login({ onDone }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState(null)

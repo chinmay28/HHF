@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"github.com/chinmay28/HHF/internal/auth"
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/prices"
 	"github.com/chinmay28/HHF/internal/store"
@@ -151,6 +153,115 @@ func TestPassword(t *testing.T) {
 	if status, _ := c.do("GET", "/api/overview", ""); status != http.StatusUnauthorized {
 		t.Errorf("after logout = %d", status)
 	}
+}
+
+// The password the investor sets in Settings: none to begin with, then set,
+// changed and removed, each through the API.
+func TestPasswordSetInSettings(t *testing.T) {
+	keeper, err := auth.Open(filepath.Join(t.TempDir(), "hhf.auth.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeper.SetCost(10)
+	cfg := Config{Auth: keeper}
+	c := newClient(t, cfg)
+	other := &client{t: t, h: c.h, header: map[string]string{}}
+
+	// Nothing is asked for to begin with.
+	if out := c.mustOK("GET", "/api/session", ""); out["passwordRequired"] != false || out["signedIn"] != true || out["passwordManaged"] != true || out["passwordMin"] != float64(auth.MinLength) {
+		t.Fatalf("session = %v", out)
+	}
+	c.mustOK("GET", "/api/overview", "")
+
+	if status, out := c.do("POST", "/api/password", `{"password":"short"}`); status != http.StatusBadRequest || keeper.Required() {
+		t.Fatalf("a short password = %d %v", status, out)
+	}
+	if out := c.mustOK("POST", "/api/password", `{"password":"correct horse"}`); out["passwordRequired"] != true || c.cookie == nil {
+		t.Fatalf("set = %v, cookie %v", out, c.cookie)
+	}
+	// Whoever set it stays signed in; another browser must now sign in.
+	c.mustOK("GET", "/api/overview", "")
+	if status, _ := other.do("GET", "/api/overview", ""); status != http.StatusUnauthorized {
+		t.Fatalf("another browser = %d", status)
+	}
+	if status, _ := other.do("POST", "/api/password", `{"password":""}`); status != http.StatusUnauthorized {
+		t.Fatalf("removing it without a session = %d", status)
+	}
+	other.mustOK("POST", "/api/login", `{"password":"correct horse"}`)
+	other.mustOK("GET", "/api/overview", "")
+
+	// Changing it needs the current one, and ends the other session.
+	if status, _ := c.do("POST", "/api/password", `{"current":"wrong","password":"battery staple"}`); status != http.StatusForbidden {
+		t.Fatalf("a change with the wrong current password = %d", status)
+	}
+	if status, _ := c.do("POST", "/api/password", `{"password":"battery staple"}`); status != http.StatusForbidden {
+		t.Fatalf("a change with no current password = %d", status)
+	}
+	c.mustOK("POST", "/api/password", `{"current":"correct horse","password":"battery staple"}`)
+	c.mustOK("GET", "/api/overview", "")
+	if status, _ := other.do("GET", "/api/overview", ""); status != http.StatusUnauthorized {
+		t.Fatalf("the other session after a change = %d", status)
+	}
+	if status, _ := other.do("POST", "/api/login", `{"password":"correct horse"}`); status != http.StatusUnauthorized {
+		t.Fatalf("the old password = %d", status)
+	}
+
+	// Removing it needs it too, and opens the server again.
+	if status, _ := c.do("POST", "/api/password", `{"current":"correct horse","password":""}`); status != http.StatusForbidden {
+		t.Fatalf("removal with the old password = %d", status)
+	}
+	if out := c.mustOK("POST", "/api/password", `{"current":"battery staple","password":""}`); out["passwordRequired"] != false {
+		t.Fatalf("remove = %v", out)
+	}
+	other.cookie = nil
+	other.mustOK("GET", "/api/overview", "")
+	if out := other.mustOK("GET", "/api/session", ""); out["passwordRequired"] != false || out["signedIn"] != true {
+		t.Fatalf("session after removal = %v", out)
+	}
+
+	// A password fixed by the server's configuration cannot be changed here.
+	fixed := newClient(t, Config{Password: "correct horse"})
+	fixed.mustOK("POST", "/api/login", `{"password":"correct horse"}`)
+	if out := fixed.mustOK("GET", "/api/session", ""); out["passwordManaged"] != false {
+		t.Errorf("session = %v", out)
+	}
+	if status, _ := fixed.do("POST", "/api/password", `{"current":"correct horse","password":""}`); status != http.StatusConflict {
+		t.Errorf("removing a fixed password = %d", status)
+	}
+	if status, _ := newClient(t, Config{}).do("POST", "/api/password", `{"password":"correct horse"}`); status != http.StatusConflict {
+		t.Errorf("setting one where none can be set = %d", status)
+	}
+}
+
+// On a network with no password, the server answers to its address and its
+// own names only, so a page elsewhere cannot read it through a DNS name
+// that it points here.
+func TestNamedHosts(t *testing.T) {
+	keeper, err := auth.Open(filepath.Join(t.TempDir(), "hhf.auth.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeper.SetCost(10)
+	c := newClient(t, Config{Auth: keeper, Hosts: []string{"pi", "pi.local"}})
+	for _, host := range []string{"192.168.2.101:8127", "192.168.2.101", "[fd00::1]:8127", "localhost:8127", "pi:8127", "PI.local:8127", "pi.local.:8127"} {
+		c.host = host
+		c.mustOK("GET", "/api/overview", "")
+	}
+	for _, host := range []string{"evil.example:8127", "pi.evil.example", "192.168.2.101.evil.example:8127", ""} {
+		c.host = host
+		if status, _ := c.do("GET", "/api/overview", ""); status != http.StatusForbidden {
+			t.Errorf("host %q = %d", host, status)
+		}
+		if status, _ := c.do("GET", "/", ""); status != http.StatusForbidden {
+			t.Errorf("host %q, the page = %d", host, status)
+		}
+	}
+	// With a password in force the name no longer matters: a reverse proxy
+	// may give the server any name.
+	c.host = "192.168.2.101:8127"
+	c.mustOK("POST", "/api/password", `{"password":"correct horse"}`)
+	c.host = "hhf.example.com"
+	c.mustOK("GET", "/api/overview", "")
 }
 
 func TestGuards(t *testing.T) {

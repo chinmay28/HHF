@@ -3,7 +3,7 @@
 # HHF Portfolio — Linux quick-start installer.
 #
 # One command, run as root, installs the tracker as a systemd service on port
-# 8127 of this machine, reachable from your network behind a password:
+# 8127 of this machine, which your phone and other computers can open too:
 #
 #   curl -fsSL https://raw.githubusercontent.com/chinmay28/HHF/main/scripts/quickstart.sh | sudo bash
 #
@@ -48,16 +48,17 @@
 # already uses. In particular, an install made for this machine only stays
 # that way until HOST says otherwise.
 #
-# A NOTE ON HOST. The default listens on every interface, so the tracker can
-# be opened from your phone or another computer at http://<this machine>:8127.
-# That puts your record on the network, so the server insists on a password:
-# this script makes one up the first time, saves it in $HHF_DATA_DIR/password
-# (readable only by the service user), and tells you how to read it. To choose
-# your own, write it into that file and restart the service. On plain http the
-# password crosses the network in the clear, which is acceptable on a home
-# network you trust and nowhere else: put HTTPS in front (a reverse proxy, or
-# a private network such as Tailscale) before going further. HOST=127.0.0.1
-# keeps the tracker on this machine only, where it needs no password.
+# A NOTE ON HOST AND THE PASSWORD. The default listens on every interface, so
+# the tracker can be opened from your phone or another computer at
+# http://<this machine's address>:8127. It asks for no password: anyone who
+# can reach that port can read and change your record, which suits a home
+# network you trust and nothing wider. A password is optional and is set in
+# the app, under Settings; it is kept in $HHF_DATA_DIR/hhf.auth.json. If you
+# forget it, delete that file and restart the service. HOST=127.0.0.1 keeps
+# the tracker on this machine only.
+#
+# Earlier versions of this script made a password up and kept it in
+# $HHF_DATA_DIR/password. An upgrade stops using it and removes that file.
 
 set -euo pipefail
 
@@ -179,9 +180,6 @@ write_unit() {
     printf '[Service]\nUser=%s\nGroup=%s\n' "$SVC_USER" "$SVC_USER"
     printf 'Environment=HHF_HOST=%s\nEnvironment=HHF_PORT=%s\n' "$HOST" "$PORT"
     printf 'Environment=HHF_DATA=%s\nEnvironment=HOME=%s\n' "$DATA_DIR/hhf.json" "$DATA_DIR"
-    if ! is_loopback "$HOST"; then
-      printf 'Environment=HHF_PASSWORD_FILE=%s\n' "$PASS_FILE"
-    fi
     printf 'ExecStart=%s serve\nRestart=on-failure\nRestartSec=2\n' "$BIN"
     printf 'NoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nReadWritePaths=%s\n\n' "$DATA_DIR"
     printf '[Install]\nWantedBy=multi-user.target\n'
@@ -216,7 +214,7 @@ uninstall() {
   # Piece by piece and by name, so that a data directory placed under the
   # prefix, or anything else put there by hand, stays.
   if [ -d "$PREFIX" ]; then
-    rm -f "$PREFIX/bin/hhf" "$PREFIX/bin/hhf.prev" "$PREFIX/bin/hhf.new"
+    rm -f "$PREFIX/bin/hhf" "$PREFIX/bin/hhf.prev" "$PREFIX/bin/hhf.new" "$PREFIX/${SERVICE}.service.prev"
     rmdir "$PREFIX/bin" 2>/dev/null || true
     if [ -d "$PREFIX/src/.git" ] && our_source "$PREFIX/src"; then
       rm -rf "${PREFIX:?}/src"
@@ -332,22 +330,17 @@ install_service() {
       | tail -n "+$((BACKUP_KEEP + 1))" | cut -d ' ' -f 2- | while IFS= read -r old; do rm -f "$old"; done
   fi
 
-  local made_password=0
-  if ! is_loopback "$HOST" && [ ! -s "$PASS_FILE" ]; then
-    (
-      umask 077
-      head -c 32 /dev/urandom | base64 | tr -d '/+=\n' | head -c 24 > "$PASS_FILE"
-    )
-    chown "$SVC_USER:$SVC_USER" "$PASS_FILE"
-    made_password=1
-  fi
-
   local had_prev=0
   if [ -x "$BIN" ]; then
     cp -p "$BIN" "$BIN.prev"
     had_prev=1
   fi
   mv -f "$BIN.new" "$BIN"
+  # The previous version runs under the unit it was installed with.
+  rm -f "$UNIT_PREV"
+  if [ -f "$UNIT_PATH" ]; then
+    cp -p "$UNIT_PATH" "$UNIT_PREV"
+  fi
   write_unit
   systemctl daemon-reload
   systemctl enable "${SERVICE}.service" >/dev/null 2>&1
@@ -357,6 +350,10 @@ install_service() {
     if [ "$had_prev" = 1 ]; then
       warn "The new version did not answer; putting the previous one back."
       mv -f "$BIN.prev" "$BIN"
+      if [ -f "$UNIT_PREV" ]; then
+        mv -f "$UNIT_PREV" "$UNIT_PATH"
+        systemctl daemon-reload
+      fi
       systemctl restart "${SERVICE}.service"
       if healthy; then
         die "Rolled back to the previous version, which is running. See: journalctl -u $SERVICE -n 50"
@@ -364,12 +361,20 @@ install_service() {
     fi
     die "The service did not answer at port $PORT. See: journalctl -u $SERVICE -n 50"
   fi
+  rm -f "$UNIT_PREV"
   ok "the service answers"
+
+  # A password made up by an earlier version of this script is no longer
+  # used: a password is now the investor's to set, in Settings.
+  if [ -f "$OLD_PASS_FILE" ]; then
+    rm -f "$OLD_PASS_FILE"
+    ok "removed the generated password ($OLD_PASS_FILE): none is asked for now"
+  fi
 
   echo
   if is_loopback "$HOST"; then
     log "HHF Portfolio is running at http://127.0.0.1:$PORT (this machine only)."
-    log "  To open it from your phone or another computer, behind a password,"
+    log "  To open it from your phone or another computer,"
     log "  run this again with HOST=0.0.0.0 after sudo."
   else
     local shown="$HOST"
@@ -380,16 +385,15 @@ install_service() {
         [ -n "$shown" ] || shown='<this machine>'
         ;;
     esac
-    log "HHF Portfolio is running at http://$shown:$PORT, behind a password."
-    if [ "$made_password" = 1 ]; then
-      log "  A password was made for it. Read it with: sudo cat $PASS_FILE"
+    log "HHF Portfolio is running at http://$shown:$PORT"
+    if [ -f "$AUTH_FILE" ]; then
+      log "  It asks for the password you set in Settings."
+      log "  Forgotten it? sudo rm $AUTH_FILE && sudo systemctl restart $SERVICE"
     else
-      log "  The password is in $PASS_FILE (sudo cat $PASS_FILE)."
+      log "  It asks for no password: anyone on your network can open it."
+      log "  To set one, open Settings in the app."
     fi
-    log "  To choose your own, write it into that file and: sudo systemctl restart $SERVICE"
-    log "  On plain http the password crosses the network in the clear: fine on a home"
-    log "  network you trust; put HTTPS in front before going further."
-    log "  For this machine only, with no password: run this again with HOST=127.0.0.1 after sudo."
+    log "  For this machine only: run this again with HOST=127.0.0.1 after sudo."
   fi
   log "  Record:    $DATA_DIR/hhf.json"
   log "  Logs:      journalctl -u $SERVICE -f"
@@ -438,7 +442,9 @@ main() {
 
   BIN="$PREFIX/bin/hhf"
   PREFIX_MARK="$PREFIX/.hhf-prefix"
-  PASS_FILE="$DATA_DIR/password"
+  UNIT_PREV="$PREFIX/${SERVICE}.service.prev"
+  OLD_PASS_FILE="$DATA_DIR/password"
+  AUTH_FILE="$DATA_DIR/hhf.auth.json"
 
   if [ "$action" = uninstall ]; then
     uninstall

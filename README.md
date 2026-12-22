@@ -22,15 +22,8 @@ phone or another computer on your network:
 curl -fsSL https://raw.githubusercontent.com/chinmay28/HHF/main/scripts/quickstart.sh | sudo bash
 ```
 
-It ends by printing the address, such as `http://192.168.1.20:8127`. Because
-the tracker is on your network it sits behind a password, which the installer
-makes up; read it on that machine with:
-
-```bash
-sudo cat /var/lib/hhf/password
-```
-
-Run the install again to upgrade: your record is copied aside first, and the previous
+It ends by printing the address, such as `http://192.168.1.20:8127`. Run the
+install again to upgrade: your record is copied aside first, and the previous
 version is put back if the new one does not start. To uninstall, the same
 command with a flag — it removes the service and the program and **keeps your
 record**, printing the command that deletes that too:
@@ -39,14 +32,18 @@ record**, printing the command that deletes that too:
 curl -fsSL https://raw.githubusercontent.com/chinmay28/HHF/main/scripts/quickstart.sh | sudo bash -s -- --uninstall
 ```
 
-It needs systemd, and installs git, curl and a private copy of Go only where
-they are missing. On plain http the password crosses your network in the
-clear: fine on a home network you trust, and [Run it](#run-it) says what to
-put in front before going further. To keep the tracker on that machine only,
-with no password, add `HOST=127.0.0.1` after `sudo` (`… | sudo HOST=127.0.0.1
-bash`); the choice is remembered on later upgrades, so an install already
-made that way needs `HOST=0.0.0.0` once to open it up. The other settings are
-listed at the top of [scripts/quickstart.sh](scripts/quickstart.sh).
+**No password is asked for.** Anyone who can reach that port on your network
+can read and change the record, which suits a home network you trust and
+nothing wider. A password is optional: set, change or remove it in the app
+under **Settings → Password**. If you forget it, on that machine:
+`sudo rm /var/lib/hhf/hhf.auth.json && sudo systemctl restart hhf`. To keep
+the tracker on that machine only, add `HOST=127.0.0.1` after `sudo`
+(`… | sudo HOST=127.0.0.1 bash`); the choice is remembered on later upgrades,
+so an install made that way needs `HOST=0.0.0.0` once to open it up again.
+
+The installer needs systemd, and installs git, curl and a private copy of Go
+only where they are missing. Its other settings are listed at the top of
+[scripts/quickstart.sh](scripts/quickstart.sh).
 
 **Anywhere Go runs** (macOS, Windows, Linux without systemd). With
 [Go](https://go.dev/dl/) 1.25 or later:
@@ -87,22 +84,24 @@ Open <http://127.0.0.1:8127>, then:
    strategy and the funds, and **Strategy** says which model is selected and
    what to hold.
 
-**Starting on a day other than January 4.** The guide plans the first
-purchase for the January 4, 2027 open, but the app does not assume it. Whenever
-you fund the account, Home and Strategy show the model selected and the target
-in force that day; record the deposit and **Strategy → Rebalance** turns it
-into orders. The paper portfolios on Compare begin on your first day, and the
-36-month review counts whole months, so an account begun in December 2026 is
-reviewed at the December 2029 month-end, as the guide's is. The next month-end
-decision then applies to you like any other: if it selects the other model,
-that is a second set of trades at the next month's first open.
+**Starting on any day.** The guide's example funds the account on December
+22, 2026, in the middle of a month; an earlier edition planned the January 4,
+2027 open. The app assumes neither. Whenever you fund the account, Home and
+Strategy show the model selected and the target in force that day; record the
+deposit and **Strategy → Rebalance** turns it into orders. The paper
+portfolios on Compare begin on your first day. The month you fund in is month
+one of the 36-month review, so an account begun in December 2026 is reviewed
+at the November 2029 month-end, as the guide says. The next month-end decision
+then applies to you like any other: if it keeps the model, hold and let the
+positions drift; if it selects the other one, that is one net adjustment at
+the next month's first open, never a repeat of the first purchase.
 
 Come back after each trading day the rules run on — Home's alerts name the
 date and what is missing — and fetch or enter that session's prices.
 
 To make it an app, use "Install" (Chrome, Edge) or "Add to Home Screen"
-(Safari). To use it from your phone, either give the server a password and
-reach it over your network ([Run it](#run-it)), or build the Android app, which
+(Safari). To use it from your phone, either reach the server over your
+network (the installer above sets that up; see also [Run it](#run-it)), or build the Android app, which
 runs the tracker on the phone itself ([Android](#android); it also needs a JDK
 and the Android SDK):
 
@@ -145,26 +144,38 @@ hhf serve [flags]
   --host ADDR           address to listen on (default 127.0.0.1)
   --port N              port to listen on (default 8127; 0 picks a free one)
   --data FILE           the data file
-  --password-file FILE  read the password from FILE
+  --password-file FILE  fix the password to the one in FILE
   --no-fetch            do not fetch prices from the internet
 ```
 
 Each flag has an environment variable: `HHF_HOST`, `HHF_PORT`, `HHF_DATA`,
-`HHF_PASSWORD_FILE`, `HHF_NO_FETCH`, and `HHF_PASSWORD` for the password
-itself.
+`HHF_PASSWORD_FILE`, `HHF_NO_FETCH`.
 
-**On your own computer only**, no password is needed: the server listens on
-the loopback address, answers only requests addressed to it by a loopback
-name, and refuses changes sent from another site's page. **To reach it from your phone or another computer**, give
-it a password and an address to listen on, and put it behind HTTPS (a reverse
-proxy or a private network such as Tailscale) — the password otherwise crosses
-the network in the clear:
+**On your own computer only**, the server listens on the loopback address,
+answers only requests addressed to it by a loopback name, and refuses changes
+sent from another site's page. **To reach it from your phone or another
+computer**, give it an address to listen on:
 
 ```bash
-HHF_PASSWORD='something long' ./hhf serve --host 0.0.0.0
+./hhf serve --host 0.0.0.0
 ```
 
-The server will not listen beyond loopback without a password.
+**The password is optional.** None is asked for until you set one in
+**Settings → Password**, where you can also change or remove it. It is kept as
+a salted key, not as the password, in `hhf.auth.json` beside the record;
+deleting that file and restarting removes a forgotten one. Without a password,
+anyone who can reach the port can read and change the record, so set one if
+other people use your network, and put the server behind HTTPS (a reverse
+proxy, or a private network such as Tailscale) before going beyond it: on
+plain http a password crosses the network in the clear.
+
+While no password is set, the server answers only when addressed by an IP
+address, `localhost`, or the machine's own host name (and that name with
+`.local`), so that a web page elsewhere cannot read it through a DNS name of
+its own. `HHF_HOSTS=name1,name2` adds other names you use for it.
+
+`HHF_PASSWORD` or `--password-file` fixes a password from outside instead;
+Settings then cannot change it. The Android app runs its own server this way.
 
 ## Android
 
