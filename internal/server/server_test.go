@@ -18,6 +18,7 @@ import (
 	"github.com/chinmay28/HHF/internal/auth"
 	"github.com/chinmay28/HHF/internal/cpi"
 	"github.com/chinmay28/HHF/internal/day"
+	"github.com/chinmay28/HHF/internal/paper"
 	"github.com/chinmay28/HHF/internal/prices"
 	"github.com/chinmay28/HHF/internal/store"
 )
@@ -819,5 +820,68 @@ func TestFetchBringsCPI(t *testing.T) {
 	// With no CPI source the answer carries no cpi at all.
 	if out := newClient(t, Config{Fetcher: src}).mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"]}`); out["cpi"] != nil {
 		t.Errorf("cpi with no source = %v", out["cpi"])
+	}
+}
+
+// goldHistory is a GLD history that ends where the guide's does.
+func goldHistory(scale float64) []prices.Bar {
+	b := paper.History()
+	bars := []prices.Bar{{Date: day.MustParse("2004-12-31"), Close: 43.80}}
+	for i, m := range b.Months {
+		c := 43.80 + (43.80*7.5833*scale-43.80)*float64(i+1)/float64(len(b.Months))
+		bars = append(bars, prices.Bar{Date: day.MustParse(m + "-01").Add(26), Close: c})
+	}
+	return bars
+}
+
+// The backtest gains a GLD line from the first price source whose history
+// fits, fetched once; without one it says why the line is missing.
+func TestBacktestGold(t *testing.T) {
+	keys := func(out map[string]any) string {
+		var k []string
+		for _, s := range out["series"].([]any) {
+			k = append(k, s.(map[string]any)["key"].(string))
+		}
+		return strings.Join(k, " ")
+	}
+	// The first source has only recent days; the second has it all.
+	thin := &namedSource{stubSource: stubSource{bars: map[string][]prices.Bar{"GLD": goldHistory(1)[200:]}}, name: "thin"}
+	full := &namedSource{stubSource: stubSource{bars: map[string][]prices.Bar{"GLD": goldHistory(1)}}, name: "full"}
+	c := newClient(t, Config{Fetcher: prices.Chain{thin, full}})
+	out := c.mustOK("GET", "/api/backtest", "")
+	if !strings.HasSuffix(keys(out), " gld") || out["goldMissing"] != nil {
+		t.Fatalf("series = %s, missing = %v", keys(out), out["goldMissing"])
+	}
+	if len(thin.got) != 1 || thin.got[0] != "GLD 2004-12-20 2026-11-30" || len(full.got) != 1 {
+		t.Errorf("asked thin %v, full %v", thin.got, full.got)
+	}
+	c.mustOK("GET", "/api/backtest", "")
+	if len(full.got) != 1 {
+		t.Errorf("fetched again: %v", full.got)
+	}
+
+	// A history that is not the guide's is not drawn, and is not asked for
+	// again until some minutes have passed.
+	clock := time.Date(2027, 1, 8, 12, 0, 0, 0, time.UTC)
+	off := &stubSource{bars: map[string][]prices.Bar{"GLD": goldHistory(1.2)}}
+	c = newClient(t, Config{Fetcher: off, Now: func() time.Time { return clock }})
+	out = c.mustOK("GET", "/api/backtest", "")
+	if strings.Contains(keys(out), "gld") || !strings.Contains(out["goldMissing"].(string), "where the guide has") {
+		t.Fatalf("series = %s, missing = %v", keys(out), out["goldMissing"])
+	}
+	c.mustOK("GET", "/api/backtest", "")
+	if len(off.got) != 1 {
+		t.Errorf("asked again at once: %v", off.got)
+	}
+	clock = clock.Add(11 * time.Minute)
+	off.bars["GLD"] = goldHistory(1)
+	if out = c.mustOK("GET", "/api/backtest", ""); !strings.Contains(keys(out), "gld") || len(off.got) != 2 {
+		t.Errorf("after the wait: %s, %v", keys(out), off.got)
+	}
+
+	// With fetching off there is no line and nothing to explain.
+	out = newClient(t, Config{}).mustOK("GET", "/api/backtest", "")
+	if strings.Contains(keys(out), "gld") || out["goldMissing"] != nil {
+		t.Errorf("no fetcher: %s, %v", keys(out), out["goldMissing"])
 	}
 }

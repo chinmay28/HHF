@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chinmay28/HHF/internal/app"
@@ -100,6 +101,7 @@ type server struct {
 	cfg  Config
 	auth *auth.Keeper
 	mux  *http.ServeMux
+	gold gold
 }
 
 // New returns the handler for a configuration.
@@ -910,9 +912,86 @@ func (s *server) exportObservations(w http.ResponseWriter, r *http.Request) {
 	_ = app.WriteObservations(w, s.doc(), asOf)
 }
 
+// goldRetry is how long a failed attempt to fetch GLD's history stands
+// before the next request for the backtest tries again.
+const goldRetry = 10 * time.Minute
+
+// gold is the backtest's GLD line, which the guide does not publish month
+// by month: it is drawn from fetched history, once, and kept in memory.
+type gold struct {
+	mu     sync.Mutex
+	series *paper.BacktestSeries
+	failed string
+	tried  time.Time
+}
+
+// goldLine returns the GLD line, fetching it if need be, or the reason it
+// cannot be drawn. Each price source is asked in turn until one has a
+// history that covers the backtest and ends where the guide's does.
+func (s *server) goldLine(ctx context.Context) (*paper.BacktestSeries, string) {
+	if s.cfg.Fetcher == nil {
+		return nil, ""
+	}
+	g := &s.gold
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := s.cfg.Now()
+	if g.series != nil || (!g.tried.IsZero() && now.Sub(g.tried) < goldRetry) {
+		return g.series, g.failed
+	}
+	g.tried = now
+	b := paper.History()
+	end, err := day.Parse(b.Months[len(b.Months)-1] + "-01")
+	if err != nil {
+		g.failed = err.Error()
+		return nil, g.failed
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	sources := []prices.Source{s.cfg.Fetcher}
+	if chain, ok := s.cfg.Fetcher.(prices.Chain); ok {
+		sources = sources[:0]
+		for _, src := range chain {
+			sources = append(sources, src)
+		}
+	}
+	var why []string
+	for _, src := range sources {
+		bars, err := src.Fetch(ctx, paper.GoldSymbol, paper.GoldFrom, end.MonthEnd())
+		if err == nil {
+			var line paper.BacktestSeries
+			if line, err = paper.Gold(b, bars); err == nil {
+				g.series, g.failed = &line, ""
+				return g.series, ""
+			}
+		}
+		why = append(why, err.Error())
+	}
+	g.failed = strings.Join(why, "; ")
+	return nil, g.failed
+}
+
+// Backtest is the guide's simulated history with the GLD line added when a
+// price source could supply it, and otherwise the reason it is missing.
+type Backtest struct {
+	paper.Backtest
+	GoldMissing string `json:"goldMissing,omitempty"`
+}
+
 func (s *server) backtest(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-	writeJSON(w, http.StatusOK, paper.History())
+	out := Backtest{Backtest: paper.History()}
+	line, why := s.goldLine(r.Context())
+	if line != nil {
+		out.Backtest = out.Backtest.With(*line)
+	}
+	out.GoldMissing = why
+	if line != nil || s.cfg.Fetcher == nil {
+		// Nothing more can arrive, so the answer may be kept for a day.
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+	} else {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) putCPI(w http.ResponseWriter, r *http.Request) {
