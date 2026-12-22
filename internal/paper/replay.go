@@ -1,0 +1,787 @@
+package paper
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/chinmay28/HHF/internal/day"
+	"github.com/chinmay28/HHF/internal/market"
+	"github.com/chinmay28/HHF/internal/strategy"
+)
+
+// Obs is one session's observation: what the manual's observation log holds
+// in a row, less the CPI levels, which are kept by month.
+type Obs struct {
+	Date day.Day
+	// Close is each fund's regular-session close and Div the cash paid per
+	// share to holders as of this ex-date, zero where there was none.
+	Close Vec
+	Div   Vec
+	// Open is the opening price of VTI, QQQ and GLD, zero where not
+	// recorded. It is read only on a session CPIGuided trades at the open.
+	Open [3]float64
+	// Missing names the funds with no close on file. A row with any cannot
+	// be applied.
+	Missing []string
+}
+
+// Options adjust a replay.
+type Options struct {
+	// Fresh, if set, starts a third paper account on that date (or the first
+	// session recorded after it): CPIGuided begun from cash at its adopted
+	// target, as an investor funding on that date would begin it. It is the
+	// benchmark the manual's review compares the strategy with (section 13),
+	// which the long-running CPIGuided account cannot be because that one
+	// holds drifted weights on the funding date.
+	Fresh day.Day
+}
+
+// Mark is the paper accounts' values after a session.
+type Mark struct {
+	Date        day.Day `json:"date"`
+	CPIGuided   float64 `json:"cpiGuided"`
+	WeeklyRatio float64 `json:"weeklyRatio"`
+	// Fresh is the funding-date CPIGuided account, zero before it starts.
+	Fresh float64 `json:"fresh,omitempty"`
+	// Active is the model the strategy followed during the session.
+	Active   strategy.Model `json:"active"`
+	MonthEnd bool           `json:"monthEnd,omitempty"`
+}
+
+// Actions a month-end decision can call for, from the strategy's side. An
+// investor who holds nothing yet makes a first purchase whatever it says.
+const (
+	Hold      = "hold"
+	Switch    = "switch"
+	Rebalance = "rebalance"
+)
+
+// MonthEnd is the record of a month's final close: the evidence the manual
+// asks to be kept (section 10) and the decision that follows from it.
+type MonthEnd struct {
+	Date day.Day `json:"date"`
+	// Effective is the next session, at whose open the decision applies.
+	Effective day.Day `json:"effective"`
+	// Action is Switch if the model changes, Rebalance if CPIGuided stays
+	// selected and adopted a new target, and Hold otherwise.
+	Action   string         `json:"action"`
+	Previous strategy.Model `json:"previous"`
+	Model    strategy.Model `json:"model"`
+	// Target is the selected model's adopted target.
+	Target strategy.Weights `json:"target"`
+
+	CPIGuided   float64 `json:"cpiGuided"`
+	WeeklyRatio float64 `json:"weeklyRatio"`
+	// RetCPIGuided and RetWeeklyRatio are the twelve-month returns as decimals, and Gap
+	// CPIGuided's less WeeklyRatio's in percentage points, unrounded.
+	RetCPIGuided   float64 `json:"retCPIGuided"`
+	RetWeeklyRatio float64 `json:"retWeeklyRatio"`
+	Gap            float64 `json:"gap"`
+	// Borderline is true when the gap is within 0.05 point of a hurdle,
+	// where two data sources can disagree about the answer.
+	Borderline bool `json:"borderline,omitempty"`
+
+	// CPIGuided's reading: the VTI/GLD ratio, the mean of the last eighteen
+	// month-end ratios, inflation, the formula's result, whether it was far
+	// enough from the adopted target to replace it, and the adopted stock
+	// target after this close. A replacement trades at the next open.
+	Ratio       float64 `json:"ratio"`
+	Mean        float64 `json:"mean"`
+	Inflation   float64 `json:"inflation"`
+	Candidate   float64 `json:"candidate"`
+	Adopted     bool    `json:"adopted"`
+	StockTarget float64 `json:"stockTarget"`
+	// CPIMonth is the month whose CPI level was compared with the same
+	// month a year before. CPICarried is true when that is not the month
+	// before this one, because the year-earlier level it would be compared
+	// with was never published: the last valid comparison is carried.
+	CPIMonth   string `json:"cpiMonth,omitempty"`
+	CPICarried bool   `json:"cpiCarried,omitempty"`
+	// FromSeed marks the one record taken from the snapshot, not replayed.
+	FromSeed bool `json:"fromSeed,omitempty"`
+}
+
+// BorderlineBand is how close to a hurdle, in points, a gap is flagged.
+// Both close calls in the manual's backtest (section 12) were within it.
+const BorderlineBand = 0.05
+
+// Cycle is one of WeeklyRatio's four-weekly reviews.
+type Cycle struct {
+	// Date is the eligible week's last session and Signal the close of the
+	// week before, whose target was compared with the adopted one.
+	Date   day.Day `json:"date"`
+	Signal day.Day `json:"signal"`
+	// Changed is true if the target differed and the paper account traded.
+	Changed bool             `json:"changed"`
+	Target  strategy.Weights `json:"target"`
+	// Active is the model the strategy was following. The review is an
+	// instruction to the investor only when it is WeeklyRatio.
+	Active strategy.Model `json:"active"`
+}
+
+// Week is WeeklyRatio's reading at a week's last close.
+type Week struct {
+	Date  day.Day        `json:"date"`
+	Ratio float64        `json:"ratio"`
+	Flags strategy.Flags `json:"flags"`
+	// VTI is the close and VTIAvg its forty-week average; TLT is the bond
+	// fund's total-return index and TLTAvg its average.
+	VTI    float64 `json:"vti"`
+	VTIAvg float64 `json:"vtiAvg"`
+	TLT    float64 `json:"tlt"`
+	TLTAvg float64 `json:"tltAvg"`
+	// Weak is true when VTI is below its average, and BondsQualify when
+	// TLT is at or above its own.
+	Weak         bool `json:"weak"`
+	BondsQualify bool `json:"bondsQualify"`
+	// Signal is the allocation the reading implies. It becomes WeeklyRatio's
+	// target only at an eligible close in a later week.
+	Signal strategy.Weights `json:"signal"`
+}
+
+// Ready describes WeeklyRatio's next review once the signal it will use is
+// final, which is from the close of the week before.
+type Ready struct {
+	Date   day.Day `json:"date"`
+	Signal day.Day `json:"signal"`
+	// Model is the model the strategy will be following then, or empty if a
+	// month-end before the review can still change it.
+	Model   strategy.Model   `json:"model,omitempty"`
+	Changed bool             `json:"changed"`
+	Target  strategy.Weights `json:"target"`
+}
+
+// Halt says where and why the replay stopped short of the date asked for.
+type Halt struct {
+	Date   day.Day `json:"date"`
+	Reason string  `json:"reason"`
+}
+
+// Need is what the next session that must be recorded requires.
+type Need struct {
+	Date day.Day `json:"date"`
+	// Why lists the session's roles: "week" (its last close), "month-end",
+	// "month-open" and "ex-date".
+	Why []string `json:"why"`
+	// Opens is true if VTI's, QQQ's and GLD's opening prices are needed,
+	// because CPIGuided trades at that open.
+	Opens bool `json:"opens,omitempty"`
+	// CPIMonth is the month whose CPI level a month-end needs, and CPIHave
+	// whether it is on file.
+	CPIMonth string `json:"cpiMonth,omitempty"`
+	CPIHave  bool   `json:"cpiHave,omitempty"`
+}
+
+// Result is the state of the simulations after a replay.
+type Result struct {
+	// Seeded is the snapshot's date and Through the last session applied,
+	// which is Seeded if none was.
+	Seeded  day.Day `json:"seeded"`
+	Through day.Day `json:"through"`
+
+	CPIGuided   float64 `json:"cpiGuided"`
+	WeeklyRatio float64 `json:"weeklyRatio"`
+	// Active is the model followed during the last session, and Next the
+	// one selected for the next month's first open. They differ between a
+	// month-end that switches and the open it takes effect at.
+	Active strategy.Model `json:"active"`
+	Next   strategy.Model `json:"next"`
+
+	// StockTarget is CPIGuided's adopted stock target, CPIGuidedTarget the allocation
+	// it implies and WeeklyRatioTarget WeeklyRatio's adopted target. CPIGuidedHeld and
+	// WeeklyRatioHeld are what the paper accounts actually hold after drifting.
+	StockTarget       float64          `json:"stockTarget"`
+	CPIGuidedTarget   strategy.Weights `json:"cpiGuidedTarget"`
+	WeeklyRatioTarget strategy.Weights `json:"weeklyRatioTarget"`
+	CPIGuidedHeld     strategy.Weights `json:"cpiGuidedHeld"`
+	WeeklyRatioHeld   strategy.Weights `json:"weeklyRatioHeld"`
+	// OpenTrade is true when CPIGuided adopted a target at the last
+	// month-end and its paper account has yet to trade it.
+	OpenTrade bool `json:"openTrade"`
+
+	// Week is the latest weekly reading and Weeks every one since the
+	// snapshot, oldest first, the snapshot's own included.
+	Week  Week   `json:"week"`
+	Weeks []Week `json:"weeks"`
+
+	Marks     []Mark       `json:"marks"`
+	MonthEnds []MonthEnd   `json:"monthEnds"`
+	Months    []MonthValue `json:"months"`
+	Cycles    []Cycle      `json:"cycles"`
+
+	// Pending is the last month-end's decision while its open is still
+	// ahead. NextCycle is WeeklyRatio's next eligible close and Ready its
+	// review, once the signal for it is known.
+	Pending   *MonthEnd `json:"pending"`
+	NextCycle day.Day   `json:"nextCycle"`
+	Ready     *Ready    `json:"ready"`
+
+	// Need is the next session that has to be recorded, and Halt is set if
+	// the replay could not reach the date asked for.
+	Need Need  `json:"need"`
+	Halt *Halt `json:"halt"`
+}
+
+// The reference program's tolerances. They absorb binary representation
+// error at an exact boundary and nothing more.
+const (
+	sameWeight  = 1e-10 // two targets differ if any weight does by this much
+	hurdleSlack = 1e-10
+	costRate    = 0.001 // per dollar bought and per dollar sold
+)
+
+// Flags for a session's roles in the calendar.
+type role struct {
+	first, week, month, cycle bool
+	next                      day.Day
+}
+
+func roleOf(d day.Day) role {
+	wc, _ := market.WeekClose(d)
+	r := role{
+		first: market.MonthOpen(d) == d,
+		week:  wc == d,
+		month: market.MonthClose(d) == d,
+		next:  market.Next(d),
+	}
+	r.cycle = r.week && strategy.IsEligibleWeek(d)
+	return r
+}
+
+// rebalance resets marked positions to a target, charging the model's cost
+// on every dollar traded.
+func rebalance(v, target Vec) Vec {
+	total := v.Sum()
+	var traded float64
+	for i := range v {
+		traded += math.Abs(v[i] - total*target[i])
+	}
+	var out Vec
+	for i := range v {
+		out[i] = (total - costRate*traded) * target[i]
+	}
+	return out
+}
+
+func different(a, b Vec) bool {
+	for i := range a {
+		if math.Abs(a[i]-b[i]) >= sameWeight {
+			return true
+		}
+	}
+	return false
+}
+
+func mean(xs []float64) float64 {
+	var s float64
+	for _, x := range xs {
+		s += x
+	}
+	return s / float64(len(xs))
+}
+
+// weekly applies a week's closing ratio to the gold flags and returns them
+// with the allocation they imply.
+func weekly(ratio float64, flags [5]bool, weak, bond bool) ([5]bool, Vec) {
+	flags = strategy.Flags(flags).Update(ratio)
+	var defense float64
+	if weak {
+		defense = 0.05
+	}
+	gold := math.Max(0.10*float64(strategy.Flags(flags).Count()), defense)
+	half := (1 - gold - defense) / 2
+	w := Vec{half, half, gold, 0, 0}
+	if bond {
+		w[3] = defense
+	} else {
+		w[4] = defense
+	}
+	return flags, w
+}
+
+// monthly is CPIGuided's formula: the stock fraction it gives, and whether
+// that is at least ten points from the adopted one.
+func monthly(ratio, avg, inflation float64, adopted Vec) (stock float64, change bool) {
+	trend := -0.25
+	if ratio > avg {
+		trend = 0.25
+	}
+	raw := 0.70 - math.Log(ratio) + trend + 0.20*(3-inflation)
+	stock = math.Max(0.50, math.Min(1, raw))
+	return stock, math.Abs(stock-2*adopted[0]) >= 0.10-hurdleSlack
+}
+
+// choose is the monthly selection: a lead of more than one point switches.
+func choose(gap float64, previous strategy.Model) strategy.Model {
+	switch {
+	case gap > strategy.SwitchHurdle+hurdleSlack:
+		return strategy.CPIGuided
+	case gap < -strategy.SwitchHurdle-hurdleSlack:
+		return strategy.WeeklyRatio
+	}
+	return previous
+}
+
+// compare is the twelve-month comparison at the latest month-end.
+func compare(vals []MonthValue) (retCPI, retWeekly, gap float64) {
+	old, now := vals[len(vals)-13], vals[len(vals)-1]
+	retCPI = now.CPIGuided/old.CPIGuided - 1
+	retWeekly = now.WeeklyRatio/old.WeeklyRatio - 1
+	return retCPI, retWeekly, 100 * (retCPI - retWeekly)
+}
+
+func borderline(gap float64) bool {
+	for _, h := range []float64{strategy.SwitchHurdle, -strategy.SwitchHurdle} {
+		if d := gap - h; d > -BorderlineBand && d < BorderlineBand {
+			return true
+		}
+	}
+	return false
+}
+
+// cpiFor finds the inflation comparison for a month-end: the month before
+// it against the same month a year earlier. If that month's level is not on
+// file the answer is not known yet (ok is false). If it is, but the
+// year-earlier level was never published, the latest earlier month with
+// both is used and carried is true.
+func cpiFor(cpi map[string]float64, monthEnd day.Day) (inflation float64, month string, carried, ok bool) {
+	if !(cpi[monthBefore(monthEnd, 1)] > 0) {
+		return 0, monthBefore(monthEnd, 1), false, false
+	}
+	for back := 1; back <= 12; back++ {
+		now, then := cpi[monthBefore(monthEnd, back)], cpi[monthBefore(monthEnd, back+12)]
+		if now > 0 && then > 0 {
+			return strategy.Inflation(now, then), monthBefore(monthEnd, back), back > 1, true
+		}
+	}
+	return 0, monthBefore(monthEnd, 1), false, false
+}
+
+// state is everything the replay carries from one session to the next.
+type state struct {
+	prev          Vec
+	a, b, c       Vec // CPIGuided, WeeklyRatio and the funding-date account
+	fresh         bool
+	t2, t4, wt    Vec
+	weeks         [][2]float64
+	flags         [5]bool
+	tlt           float64
+	ratios        []float64
+	vals          []MonthValue
+	active, next  strategy.Model
+	open2         bool
+	lastWeek      day.Day
+	exDates       map[day.Day]bool
+	cpi           map[string]float64
+	freshFrom     day.Day
+	wantFresh     bool
+	lastMonthEnd  *MonthEnd
+	lastProcessed day.Day
+}
+
+// due reports whether a session has to be recorded, and why.
+func (s *state) due(d day.Day, r role) []string {
+	var why []string
+	if r.first {
+		why = append(why, "month-open")
+	}
+	if r.week {
+		why = append(why, "week")
+	}
+	if r.month {
+		why = append(why, "month-end")
+	}
+	if s.exDates[d] {
+		why = append(why, "ex-date")
+	}
+	return why
+}
+
+// check finds what is wrong with a row before any of it is applied, so that
+// a row is applied whole or not at all.
+func (s *state) check(o Obs, r role) string {
+	if len(o.Missing) > 0 {
+		return "no close is on file for " + strings.Join(o.Missing, ", ")
+	}
+	for i, name := range Funds {
+		x, v := o.Close[i], o.Div[i]
+		if math.IsNaN(x) || math.IsInf(x, 0) || !(x > 0) {
+			return "the close for " + name + " is not a price"
+		}
+		if q := x / s.prev[i]; !(q > 0.50 && q < 1.80) {
+			return fmt.Sprintf("%s closed at %g against %g before. Check for a split or a wrong price: the models keep the December 2026 share basis", name, x, s.prev[i])
+		}
+		if math.IsNaN(v) || !(v >= 0 && v < 0.50*x) {
+			return "the distribution for " + name + " is out of range"
+		}
+	}
+	if r.first && s.open2 {
+		for i := 0; i < 3; i++ {
+			x := o.Open[i]
+			if !(x > 0) {
+				return "CPIGuided's paper account trades at this open, so the opening prices of VTI, QQQ and GLD are needed. " + Funds[i] + "'s is not on file"
+			}
+			if q := x / s.prev[i]; !(q > 0.50 && q < 1.80) {
+				return "the opening price for " + Funds[i] + " is out of range"
+			}
+		}
+	}
+	if r.month {
+		if _, month, _, ok := cpiFor(s.cpi, o.Date); !ok {
+			return "the month-end needs the CPI-U level for " + month + " and for the same month a year earlier"
+		}
+	}
+	return ""
+}
+
+// apply advances the state by one checked row, in the order the manual sets
+// out (section 4): the open, the close, then what follows the close.
+func (s *state) apply(o Obs, r role, res *Result) {
+	d := o.Date
+	if r.first {
+		s.active = s.next
+	}
+	var gross, toOpen Vec
+	for i := range gross {
+		gross[i] = (o.Close[i] + o.Div[i]) / s.prev[i]
+		toOpen[i] = 1
+		if i < 3 && o.Open[i] > 0 {
+			toOpen[i] = (o.Open[i] + o.Div[i]) / s.prev[i]
+		}
+	}
+	// A portfolio that trades at the open is marked to the open, reset, and
+	// then earns the rest of the session.
+	atOpen := func(v Vec) Vec {
+		for i := range v {
+			v[i] *= toOpen[i]
+		}
+		v = rebalance(v, s.t2)
+		for i := range v {
+			v[i] *= gross[i] / toOpen[i]
+		}
+		return v
+	}
+	through := func(v Vec) Vec {
+		for i := range v {
+			v[i] *= gross[i]
+		}
+		return v
+	}
+	trade := r.first && s.open2
+	switch {
+	case s.wantFresh && !s.fresh && d >= s.freshFrom:
+		// Begin from cash at the adopted target: at the open if all three
+		// opening prices are on file, otherwise at this close.
+		s.fresh = true
+		for i := range s.c {
+			s.c[i] = 100 * s.t2[i]
+			if o.Open[0] > 0 && o.Open[1] > 0 && o.Open[2] > 0 {
+				s.c[i] *= gross[i] / toOpen[i]
+			}
+		}
+	case s.fresh && trade:
+		s.c = atOpen(s.c)
+	case s.fresh:
+		s.c = through(s.c)
+	}
+	if trade {
+		s.a = atOpen(s.a)
+		s.open2 = false
+	} else {
+		s.a = through(s.a)
+	}
+	s.b = through(s.b)
+	s.tlt *= gross[3]
+
+	if r.cycle {
+		changed := different(s.t4, s.wt)
+		if changed {
+			s.t4 = s.wt
+			s.b = rebalance(s.b, s.t4)
+		}
+		res.Cycles = append(res.Cycles, Cycle{Date: d, Signal: s.lastWeek, Changed: changed, Target: s.t4.Weights(), Active: s.active})
+	}
+
+	ratio := o.Close[0] / o.Close[2]
+	if r.week {
+		s.lastWeek = d
+		s.weeks = append(s.weeks, [2]float64{o.Close[0], s.tlt})
+		if len(s.weeks) > strategy.TrendWeeks {
+			s.weeks = s.weeks[len(s.weeks)-strategy.TrendWeeks:]
+		}
+		res.Weeks = append(res.Weeks, s.week(d, ratio, o.Close[0]))
+	}
+	if r.month {
+		s.ratios = append(s.ratios, ratio)
+		if len(s.ratios) > strategy.RatioMeanCount {
+			s.ratios = s.ratios[len(s.ratios)-strategy.RatioMeanCount:]
+		}
+		inflation, month, carried, _ := cpiFor(s.cpi, d)
+		avg := mean(s.ratios)
+		stock, change := monthly(ratio, avg, inflation, s.t2)
+		s.open2 = change
+		if change {
+			s.t2 = Vec{stock / 2, stock / 2, 1 - stock, 0, 0}
+		}
+		s.vals = append(s.vals, MonthValue{Month: MonthKey(d), CPIGuided: s.a.Sum(), WeeklyRatio: s.b.Sum()})
+		retCPI, retWeekly, gap := compare(s.vals)
+		s.next = choose(gap, s.active)
+		me := MonthEnd{
+			Date: d, Effective: r.next, Action: Hold, Previous: s.active, Model: s.next,
+			CPIGuided: s.a.Sum(), WeeklyRatio: s.b.Sum(),
+			RetCPIGuided: retCPI, RetWeeklyRatio: retWeekly, Gap: gap, Borderline: borderline(gap),
+			Ratio: ratio, Mean: avg, Inflation: inflation,
+			Candidate: pct(stock), Adopted: change, StockTarget: pct(2 * s.t2[0]),
+			CPIMonth: month, CPICarried: carried,
+		}
+		switch {
+		case s.next != s.active:
+			me.Action = Switch
+		case s.next == strategy.CPIGuided && change:
+			me.Action = Rebalance
+		}
+		me.Target = s.target(s.next).Weights()
+		res.MonthEnds = append(res.MonthEnds, me)
+		s.lastMonthEnd = &res.MonthEnds[len(res.MonthEnds)-1]
+	}
+	s.prev = o.Close
+	s.lastProcessed = d
+	m := Mark{Date: d, CPIGuided: s.a.Sum(), WeeklyRatio: s.b.Sum(), Active: s.active, MonthEnd: r.month}
+	if s.fresh {
+		m.Fresh = s.c.Sum()
+	}
+	res.Marks = append(res.Marks, m)
+}
+
+func (s *state) target(m strategy.Model) Vec {
+	if m == strategy.CPIGuided {
+		return s.t2
+	}
+	return s.t4
+}
+
+// week computes WeeklyRatio's reading from the forty weeks on hand, the
+// latest of which is this one.
+func (s *state) week(d day.Day, ratio, vti float64) Week {
+	var vs, ts []float64
+	for _, w := range s.weeks {
+		vs = append(vs, w[0])
+		ts = append(ts, w[1])
+	}
+	w := Week{Date: d, Ratio: ratio, VTI: vti, VTIAvg: mean(vs), TLT: s.tlt, TLTAvg: mean(ts)}
+	w.Weak = vti < w.VTIAvg
+	w.BondsQualify = s.tlt >= w.TLTAvg
+	s.flags, s.wt = weekly(ratio, s.flags, w.Weak, w.BondsQualify)
+	w.Flags = s.flags
+	w.Signal = s.wt.Weights()
+	return w
+}
+
+// Replay applies the observations after the snapshot, in date order, up to
+// and including through, and reports where the simulations stand.
+//
+// cpi is unadjusted CPI-U by month ("2026-12"), added to the snapshot's own
+// and taking precedence over it. Observations on or before the snapshot's
+// date, after through, or on a day the exchange is closed are ignored. A
+// session with no observation is skipped unless it has to be recorded (a
+// week's or month's last session, a month's first, or an ex-date), and then
+// the replay stops there.
+func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt Options) Result {
+	s := &state{
+		prev: seed.Closes, a: seed.V2, b: seed.V4,
+		t2: seed.Adopted2, t4: seed.Adopted4, wt: seed.W4,
+		weeks:  append([][2]float64(nil), seed.Weeks...),
+		flags:  seed.Flags,
+		tlt:    seed.TLT,
+		ratios: append([]float64(nil), seed.Ratios...),
+		vals:   append([]MonthValue(nil), seed.Vals...),
+		active: modelOf(seed.Active), next: modelOf(seed.Active),
+		lastWeek: seed.Date, lastProcessed: seed.Date,
+		exDates: map[day.Day]bool{}, cpi: map[string]float64{},
+		freshFrom: opt.Fresh, wantFresh: !opt.Fresh.IsZero(),
+	}
+	for _, d := range seed.ExDates {
+		s.exDates[d] = true
+	}
+	for k, v := range seed.CPI {
+		s.cpi[k] = v
+	}
+	for k, v := range cpi {
+		if v > 0 {
+			s.cpi[k] = v
+		}
+	}
+	byDate := map[day.Day]Obs{}
+	for _, o := range obs {
+		byDate[o.Date] = o
+		// A distribution makes its session one that has to be recorded.
+		for _, v := range o.Div {
+			if v > 0 {
+				s.exDates[o.Date] = true
+			}
+		}
+	}
+
+	res := Result{Seeded: seed.Date, Marks: []Mark{}, Cycles: []Cycle{}}
+	// The snapshot's own evidence: its weekly reading, and the month-end
+	// before it with the selection that was then in force.
+	res.Weeks = []Week{seedWeek(seed)}
+	retCPI, retWeekly, gap := compare(s.vals)
+	last := s.vals[len(s.vals)-1]
+	if y, m, err := parseMonth(last.Month); err == nil {
+		close := market.MonthClose(day.Of(y, m, 1))
+		res.MonthEnds = []MonthEnd{{
+			Date: close, Effective: market.Next(close), Action: Hold,
+			Previous: s.active, Model: s.active, Target: s.target(s.active).Weights(),
+			CPIGuided: last.CPIGuided, WeeklyRatio: last.WeeklyRatio,
+			RetCPIGuided: retCPI, RetWeeklyRatio: retWeekly, Gap: gap, Borderline: borderline(gap),
+			Ratio: s.ratios[len(s.ratios)-1], Mean: mean(s.ratios),
+			StockTarget: pct(2 * s.t2[0]), FromSeed: true,
+		}}
+	}
+
+	for d := market.Next(seed.Date); d <= through; d = market.Next(d) {
+		r := roleOf(d)
+		o, have := byDate[d]
+		why := s.due(d, r)
+		if !have {
+			if len(why) == 0 {
+				continue
+			}
+			res.Halt = &Halt{Date: d, Reason: "no closes are on file for this session, which must be recorded (" + describe(why) + ")"}
+			break
+		}
+		if msg := s.check(o, r); msg != "" {
+			if len(o.Missing) > 0 && len(why) == 0 {
+				continue // an incomplete row on a day that need not be recorded
+			}
+			res.Halt = &Halt{Date: d, Reason: msg}
+			break
+		}
+		s.apply(o, r, &res)
+	}
+
+	res.Through = s.lastProcessed
+	res.CPIGuided, res.WeeklyRatio = s.a.Sum(), s.b.Sum()
+	res.Active, res.Next = s.active, s.next
+	res.StockTarget = pct(2 * s.t2[0])
+	res.CPIGuidedTarget, res.WeeklyRatioTarget = s.t2.Weights(), s.t4.Weights()
+	res.CPIGuidedHeld, res.WeeklyRatioHeld = s.a.Shares(), s.b.Shares()
+	res.OpenTrade = s.open2
+	res.Week = res.Weeks[len(res.Weeks)-1]
+	res.Months = s.vals
+	if me := s.lastMonthEnd; me != nil && me.Effective > res.Through {
+		p := *me
+		res.Pending = &p
+	}
+
+	// What comes next.
+	var nextWeek day.Day
+	monthEndFirst := false // a month-end falls before the next review
+	for d := market.Next(res.Through); ; d = market.Next(d) {
+		r := roleOf(d)
+		if res.Need.Date.IsZero() {
+			if why := s.due(d, r); len(why) > 0 {
+				res.Need = Need{Date: d, Why: why, Opens: r.first && s.open2}
+				if r.month {
+					res.Need.CPIMonth = monthBefore(d, 1)
+					res.Need.CPIHave = s.cpi[res.Need.CPIMonth] > 0
+				}
+			}
+		}
+		if nextWeek.IsZero() && r.week {
+			nextWeek = d
+		}
+		if r.month && !r.cycle {
+			monthEndFirst = true
+		}
+		if r.cycle {
+			res.NextCycle = d
+			break
+		}
+	}
+	if nextWeek == res.NextCycle {
+		// The week before the eligible one is complete, so its signal is the
+		// one the review will use. A month-end still ahead of the review can
+		// change which model the strategy follows by then.
+		rd := Ready{Date: res.NextCycle, Signal: s.lastWeek, Changed: different(s.wt, s.t4), Target: s.wt.Weights()}
+		if !monthEndFirst {
+			rd.Model = s.next
+		}
+		res.Ready = &rd
+	}
+	return res
+}
+
+func describe(why []string) string {
+	names := map[string]string{
+		"week": "the week's last close", "month-end": "the month's last close",
+		"month-open": "the month's first session", "ex-date": "a distribution's ex-date",
+	}
+	out := make([]string, len(why))
+	for i, w := range why {
+		out[i] = names[w]
+	}
+	return strings.Join(out, ", ")
+}
+
+func parseMonth(key string) (int, time.Month, error) {
+	d, err := day.Parse(key + "-01")
+	if err != nil {
+		return 0, 0, err
+	}
+	y, m, _ := d.Date()
+	return y, m, nil
+}
+
+// seedWeek is the weekly reading the snapshot was taken at.
+func seedWeek(seed Seed) Week {
+	var vs, ts []float64
+	for _, w := range seed.Weeks {
+		vs = append(vs, w[0])
+		ts = append(ts, w[1])
+	}
+	w := Week{
+		Date: seed.Date, Ratio: seed.Closes[0] / seed.Closes[2], Flags: seed.Flags,
+		VTI: seed.Closes[0], VTIAvg: mean(vs), TLT: seed.TLT, TLTAvg: mean(ts),
+		Signal: seed.W4.Weights(),
+	}
+	w.Weak = w.VTI < w.VTIAvg
+	w.BondsQualify = w.TLT >= w.TLTAvg
+	return w
+}
+
+// Decisions lists the paper accounts' values in the form the performance
+// comparison reads: the snapshot's thirteen month-ends, the snapshot's own
+// date, and every session replayed since.
+func (r Result) Decisions(seed Seed) []strategy.Decision {
+	var out []strategy.Decision
+	for i, v := range seed.Vals {
+		y, m, err := parseMonth(v.Month)
+		if err != nil {
+			continue
+		}
+		d := strategy.Decision{Date: market.MonthClose(day.Of(y, m, 1)), MonthEnd: true, CPIGuided: v.CPIGuided, WeeklyRatio: v.WeeklyRatio}
+		if i == len(seed.Vals)-1 {
+			d.Selected = modelOf(seed.Active)
+		}
+		out = append(out, d)
+	}
+	out = append(out, strategy.Decision{Date: seed.Date, CPIGuided: seed.V2.Sum(), WeeklyRatio: seed.V4.Sum()})
+	chosen := map[day.Day]strategy.Model{}
+	for _, me := range r.MonthEnds {
+		chosen[me.Date] = me.Model
+	}
+	for _, m := range r.Marks {
+		d := strategy.Decision{Date: m.Date, MonthEnd: m.MonthEnd, CPIGuided: m.CPIGuided, WeeklyRatio: m.WeeklyRatio}
+		if m.MonthEnd {
+			d.Selected = chosen[m.Date]
+		}
+		out = append(out, d)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	return out
+}

@@ -1,0 +1,397 @@
+package strategy
+
+import (
+	"math"
+	"testing"
+
+	"github.com/chinmay28/HHF/internal/day"
+	"github.com/chinmay28/HHF/internal/dec"
+)
+
+func dd(s string) day.Day { return day.MustParse(s) }
+func n(s string) dec.D    { return dec.MustParse(s) }
+
+func within(got, want, tol float64) bool { return math.Abs(got-want) <= tol }
+
+// Page 6: November 30, 2026, step by step.
+func TestCPIGuidedNovemberReading(t *testing.T) {
+	r := CPIGuidedTarget(CPIGuidedInputs{
+		Ratio:     361.08 / 332.15,
+		Mean:      0.9193,
+		Inflation: 3.737685,
+		Prior:     75.904,
+	})
+	if r.Trend != 25 {
+		t.Errorf("trend = %v, want +25 (1.0871 > 0.9193)", r.Trend)
+	}
+	if !within(r.Target, 71.895, 0.0005) {
+		t.Errorf("target = %.4f, want 71.895", r.Target)
+	}
+	if !within(r.Change, 4.009, 0.0005) {
+		t.Errorf("change = %.4f, want 4.009", r.Change)
+	}
+	if r.Changed || r.Adopted != 75.904 {
+		t.Errorf("a 4-point change should retain the October target: %+v", r)
+	}
+	if !within(361.08/332.15, 1.0871, 0.00005) {
+		t.Error("the guide's ratio does not reproduce")
+	}
+}
+
+func TestCPIGuidedRule(t *testing.T) {
+	// An exact tie between R and M is a downtrend.
+	if r := CPIGuidedTarget(CPIGuidedInputs{Ratio: 1, Mean: 1, Inflation: 3, Prior: 60}); r.Trend != -25 || r.Raw != 45 {
+		t.Errorf("tie: %+v", r)
+	}
+	// The target is limited to 50–100.
+	if r := CPIGuidedTarget(CPIGuidedInputs{Ratio: 1, Mean: 1, Inflation: 3, Prior: 60}); r.Target != 50 {
+		t.Errorf("floor: %+v", r)
+	}
+	if r := CPIGuidedTarget(CPIGuidedInputs{Ratio: 0.5, Mean: 0.4, Inflation: 0, Prior: 60}); r.Target != 100 {
+		t.Errorf("ceiling: %+v", r)
+	}
+	// A change of exactly 10 points is adopted; 9.99 is not.
+	in := CPIGuidedInputs{Ratio: 1, Mean: 0.9, Inflation: 3, Prior: 85} // raw 95
+	if r := CPIGuidedTarget(in); !r.Changed || r.Adopted != 95 || r.Weights != (Weights{VTI: 47.5, QQQ: 47.5, GLD: 5}) {
+		t.Errorf("10-point change: %+v", r)
+	}
+	in.Prior = 85.01
+	if r := CPIGuidedTarget(in); r.Changed || r.Adopted != 85.01 {
+		t.Errorf("9.99-point change: %+v", r)
+	}
+	// With no adopted target yet, the reading is adopted outright.
+	in.Prior = 0
+	if r := CPIGuidedTarget(in); !r.Changed || r.Adopted != 95 {
+		t.Errorf("first reading: %+v", r)
+	}
+}
+
+// Page 9: December's CPI check.
+func TestInflation(t *testing.T) {
+	if got := Inflation(336.040, 324.122); !within(got, 3.67701, 0.000005) {
+		t.Errorf("inflation = %.6f, want 3.67701", got)
+	}
+}
+
+func TestGoldFlags(t *testing.T) {
+	var off Flags
+	// Page 7: a ratio of 1.100 can leave all five off or keep steps 1 and 2 on.
+	if got := off.Update(1.100); got.Count() != 0 {
+		t.Errorf("1.100 from all off = %v", got)
+	}
+	on := Flags{true, true, true, true, true}
+	if got := on.Update(1.100); got != (Flags{true, true, false, false, false}) {
+		t.Errorf("1.100 from all on = %v", got)
+	}
+	// Thresholds are inclusive on both sides.
+	if got := off.Update(1.150); got != (Flags{true}) {
+		t.Errorf("1.150 turns step 1 on: %v", got)
+	}
+	if got := (Flags{true}).Update(1.050); got.Count() != 0 {
+		t.Errorf("1.050 turns step 1 off: %v", got)
+	}
+	if got := (Flags{true}).Update(1.0501); got.Count() != 1 {
+		t.Errorf("just above the off level keeps the step: %v", got)
+	}
+	if got := off.Update(1.30); got.Count() != 5 {
+		t.Errorf("1.30 turns everything on: %v", got)
+	}
+	// A week-by-week walk up and back down shows the memory.
+	f := off
+	for _, c := range []struct {
+		ratio float64
+		count int
+	}{{1.16, 1}, {1.12, 1}, {1.21, 3}, {1.12, 3}, {1.08, 2}, {1.06, 1}, {1.04, 0}} {
+		f = f.Update(c.ratio)
+		if f.Count() != c.count {
+			t.Errorf("after %.2f: %d steps on, want %d", c.ratio, f.Count(), c.count)
+		}
+	}
+}
+
+func TestWeeklyRatioTarget(t *testing.T) {
+	all := Flags{true, true, true, true, true}
+	cases := []struct {
+		name         string
+		flags        Flags
+		weak, bonds  bool
+		want         Weights
+		firstPurchas bool
+	}{
+		// Page 7's two examples.
+		{"all on, weak", all, true, false, Weights{VTI: 22.5, QQQ: 22.5, GLD: 50, BOXX: 5}, false},
+		{"all off, strong", Flags{}, false, true, Weights{VTI: 50, QQQ: 50}, false},
+		// Page 9: the December 18 target.
+		{"all off, weak, bonds below average", Flags{}, true, false, Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, true},
+		{"all off, weak, bonds qualify", Flags{}, true, true, Weights{VTI: 45, QQQ: 45, GLD: 5, TLT: 5}, false},
+		{"two on, strong", Flags{true, true}, false, false, Weights{VTI: 40, QQQ: 40, GLD: 20}, false},
+		{"two on, weak", Flags{true, true}, true, true, Weights{VTI: 37.5, QQQ: 37.5, GLD: 20, TLT: 5}, false},
+	}
+	for _, c := range cases {
+		got := WeeklyRatioTarget(c.flags, c.weak, c.bonds)
+		if got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+		if msg := got.Check(); msg != "" {
+			t.Errorf("%s: %s", c.name, msg)
+		}
+	}
+}
+
+func TestTrends(t *testing.T) {
+	flat := make([]float64, 40)
+	for i := range flat {
+		flat[i] = 100
+	}
+	// Equal to the average: stocks are not weak (the test is strict), and
+	// bonds qualify (at or above).
+	if weak, ok := StocksWeak(flat); !ok || weak {
+		t.Errorf("flat stocks: weak=%v ok=%v", weak, ok)
+	}
+	if q, ok := BondsQualify(flat); !ok || !q {
+		t.Errorf("flat bonds: qualify=%v ok=%v", q, ok)
+	}
+	down := append(append([]float64{}, flat[:39]...), 99)
+	if weak, _ := StocksWeak(down); !weak {
+		t.Error("a close below the average is weak")
+	}
+	if q, _ := BondsQualify(down); q {
+		t.Error("a level below the average does not qualify")
+	}
+	// Page 9: TLT's index at 100 against a 40-week mean of 101.3345.
+	if _, ok := StocksWeak(flat[:39]); ok {
+		t.Error("39 weeks is not enough")
+	}
+	// Only the last 40 count.
+	long := append([]float64{1e9}, flat...)
+	if weak, ok := StocksWeak(long); !ok || weak {
+		t.Error("an older value leaked into the average")
+	}
+}
+
+func TestWeightsCheck(t *testing.T) {
+	bad := map[string]Weights{
+		"sum":      {VTI: 45, QQQ: 45, GLD: 5},
+		"unequal":  {VTI: 50, QQQ: 40, GLD: 10},
+		"both":     {VTI: 42.5, QQQ: 42.5, GLD: 5, TLT: 5, BOXX: 5},
+		"negative": {VTI: 55, QQQ: 55, GLD: -10},
+	}
+	for name, w := range bad {
+		if w.Check() == "" {
+			t.Errorf("%s: %+v passed", name, w)
+		}
+	}
+	if msg := SplitStocks(75.9038).Check(); msg != "" {
+		t.Errorf("CPIGuided split: %s", msg)
+	}
+	if got := SplitStocks(70); got != (Weights{VTI: 35, QQQ: 35, GLD: 30}) {
+		t.Errorf("page 2's 70%% example: %+v", got)
+	}
+	w := Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}
+	if w.Stocks() != 90 || w.Of("BOXX") != 5 || w.Of("SPY") != 0 {
+		t.Errorf("accessors: %+v", w)
+	}
+}
+
+// Page 5: the November 30, 2026 worked example.
+func TestGapWorkedExample(t *testing.T) {
+	rv, rq, gap := Gap(105.979665, 100, 107.539493, 100)
+	if !within(rv, 0.05979665, 1e-9) || !within(rq, 0.07539493, 1e-9) {
+		t.Errorf("returns = %v, %v", rv, rq)
+	}
+	if !within(gap, -1.5598, 0.00005) {
+		t.Errorf("gap = %.6f, want -1.5598", gap)
+	}
+	if got := Select(CPIGuided, gap); got != WeeklyRatio {
+		t.Errorf("selected %s", got)
+	}
+}
+
+func TestSelect(t *testing.T) {
+	cases := []struct {
+		prior Model
+		gap   float64
+		want  Model
+	}{
+		{WeeklyRatio, 1.9586, CPIGuided},  // Oct 2007
+		{CPIGuided, -2.2506, WeeklyRatio}, // Aug 2012
+		{WeeklyRatio, 1.0393, CPIGuided},  // Jan 2015
+		{CPIGuided, -1.0476, WeeklyRatio}, // Jan 2017
+		{WeeklyRatio, 1.1913, CPIGuided},  // Jul 2018
+		{CPIGuided, -6.5012, WeeklyRatio}, // Dec 2018
+		// Page 18's two close calls, under each data set.
+		{WeeklyRatio, 0.9587, WeeklyRatio},
+		{WeeklyRatio, 1.0024, CPIGuided},
+		{CPIGuided, -0.9813, CPIGuided},
+		{CPIGuided, -1.0006, WeeklyRatio},
+		// Exactly one point keeps the prior selection, either way.
+		{WeeklyRatio, 1.0, WeeklyRatio},
+		{CPIGuided, -1.0, CPIGuided},
+		{CPIGuided, 0, CPIGuided},
+		{"", 0.5, ""}, // nothing in force and no lead: still nothing
+	}
+	for _, c := range cases {
+		if got := Select(c.prior, c.gap); got != c.want {
+			t.Errorf("Select(%s, %+.4f) = %s, want %s", c.prior, c.gap, got, c.want)
+		}
+	}
+}
+
+// Page 8: the whole 2027 calendar.
+func TestGuideCalendar2027(t *testing.T) {
+	rows := []struct{ signal, close string }{
+		{"2027-01-15", "2027-01-22"},
+		{"2027-02-12", "2027-02-19"},
+		{"2027-03-12", "2027-03-19"},
+		{"2027-04-09", "2027-04-16"},
+		{"2027-05-07", "2027-05-14"},
+		{"2027-06-04", "2027-06-11"},
+		{"2027-07-02", "2027-07-09"},
+		{"2027-07-30", "2027-08-06"},
+		{"2027-08-27", "2027-09-03"},
+		{"2027-09-24", "2027-10-01"},
+		{"2027-10-22", "2027-10-29"},
+		{"2027-11-19", "2027-11-26"},
+		{"2027-12-17", "2027-12-23"}, // the Friday is the Christmas holiday
+	}
+	got := Cycles(dd("2027-01-01"), dd("2027-12-31"))
+	if len(got) != len(rows) {
+		t.Fatalf("%d cycles in 2027, want %d: %+v", len(got), len(rows), got)
+	}
+	for i, r := range rows {
+		if got[i].Signal != dd(r.signal) || got[i].Close != dd(r.close) {
+			t.Errorf("cycle %d = signal %v close %v, want %s and %s", i+1, got[i].Signal, got[i].Close, r.signal, r.close)
+		}
+	}
+	if !got[11].Early {
+		t.Error("November 26 closes early")
+	}
+	if got[12].Label != dd("2027-12-24") {
+		t.Errorf("the last cycle is labeled %v, want the calendar Friday", got[12].Label)
+	}
+
+	// Page 4: December 24, 2026 is an eligible close on the December 18 signal.
+	c := NextCycle(dd("2026-12-21"))
+	if c.Close != dd("2026-12-24") || c.Signal != dd("2026-12-18") || !c.Early {
+		t.Errorf("December 2026 cycle = %+v", c)
+	}
+	// The day after an eligible close, the next one is four weeks on.
+	if c := NextCycle(dd("2027-01-23")); c.Close != dd("2027-02-19") {
+		t.Errorf("next after Jan 22 = %+v", c)
+	}
+	if !IsEligibleWeek(dd("2027-01-19")) || IsEligibleWeek(dd("2027-01-29")) {
+		t.Error("IsEligibleWeek")
+	}
+}
+
+func TestMonthEnds(t *testing.T) {
+	m := NextMonthEnd(dd("2026-12-22"))
+	if m.Close != dd("2026-12-31") || m.NextOpen != dd("2027-01-04") {
+		t.Errorf("December 2026 = %+v", m)
+	}
+	// On the month-end itself it is still this month's.
+	if m := NextMonthEnd(dd("2027-01-29")); m.Close != dd("2027-01-29") {
+		t.Errorf("on the day = %+v", m)
+	}
+	// After it (the 30th and 31st are a weekend), it is next month's.
+	if m := NextMonthEnd(dd("2027-01-30")); m.Close != dd("2027-02-26") {
+		t.Errorf("after the last session = %+v", m)
+	}
+}
+
+// Page 8: October 29, 2027 is both an eligible close and the month-end, and
+// the close is processed first.
+func TestEventsOrder(t *testing.T) {
+	ev := Events(dd("2027-10-22"), dd("2027-11-01"))
+	var got []string
+	for _, e := range ev {
+		got = append(got, e.Date.String()+" "+e.Kind)
+	}
+	want := []string{
+		"2027-10-22 signal",
+		"2027-10-29 cycle",
+		"2027-10-29 month-end",
+		"2027-11-01 open",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("events = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("event %d = %s, want %s", i, got[i], want[i])
+		}
+	}
+	// The range is inclusive at both ends and holds nothing else.
+	if ev := Events(dd("2027-01-04"), dd("2027-01-04")); len(ev) != 1 || ev[0].Kind != "open" {
+		t.Errorf("January 4 = %+v", ev)
+	}
+}
+
+// Page 4's two first purchases from $10,000, and page 10's from $20,000.
+func TestRebalanceFirstPurchases(t *testing.T) {
+	p := Rebalance(nil, n("10000"), Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, 0)
+	want := map[string]string{"VTI": "4500", "QQQ": "4500", "GLD": "500", "BOXX": "500"}
+	if len(p.Orders) != 4 {
+		t.Fatalf("orders = %+v (TLT has a zero target and no holding: skip it)", p.Orders)
+	}
+	for _, o := range p.Orders {
+		if o.Delta != n(want[o.Symbol]) || o.Current != 0 {
+			t.Errorf("%s: buy %v, want %s", o.Symbol, o.Delta, want[o.Symbol])
+		}
+	}
+	if p.Buys != n("10000") || p.Sells != 0 || p.CashAfter != 0 {
+		t.Errorf("totals = %+v", p)
+	}
+
+	p = Rebalance(nil, n("10000"), SplitStocks(75.9038), 0)
+	want = map[string]string{"VTI": "3795.19", "QQQ": "3795.19", "GLD": "2409.62"}
+	for _, o := range p.Orders {
+		if o.Delta != n(want[o.Symbol]) {
+			t.Errorf("CPIGuided %s: buy %v, want %s", o.Symbol, o.Delta, want[o.Symbol])
+		}
+	}
+
+	p = Rebalance(nil, n("20000"), Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, 0)
+	if p.Orders[0].Target != n("9000") || p.Orders[2].Target != n("1000") {
+		t.Errorf("$20,000: %+v", p.Orders)
+	}
+}
+
+func TestRebalanceExistingPortfolio(t *testing.T) {
+	// Page 10: gold worth $1,250 against a $1,000 target is a $250 sale.
+	holdings := map[string]dec.D{
+		"VTI": n("8900"), "QQQ": n("8850"), "GLD": n("1250"), "BOXX": n("1000"),
+	}
+	p := Rebalance(holdings, 0, Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, 0)
+	by := map[string]Order{}
+	for _, o := range p.Orders {
+		by[o.Symbol] = o
+	}
+	if by["GLD"].Delta != n("-250") {
+		t.Errorf("gold order = %+v", by["GLD"])
+	}
+	if by["VTI"].Delta != n("100") || by["QQQ"].Delta != n("150") || by["BOXX"].Delta != 0 {
+		t.Errorf("orders = %+v", p.Orders)
+	}
+	if p.Buys != p.Sells || p.CashAfter != 0 {
+		t.Errorf("a rebalance of a fully invested account nets to zero: %+v", p)
+	}
+
+	// A reserve stays in cash, and a holding outside the target is sold.
+	holdings = map[string]dec.D{"VTI": n("5000"), "SPY": n("1000")}
+	p = Rebalance(holdings, n("4100"), Weights{VTI: 50, QQQ: 50}, n("100"))
+	if p.Investable != n("10000") || p.CashAfter != n("100") {
+		t.Errorf("reserve: %+v", p)
+	}
+	last := p.Orders[len(p.Orders)-1]
+	if last.Symbol != "SPY" || last.Delta != n("-1000") || last.Target != 0 {
+		t.Errorf("outside holding = %+v", last)
+	}
+
+	// A switch to CPIGuided drops BOXX: it is held, so it gets a sell line.
+	holdings = map[string]dec.D{"VTI": n("4500"), "QQQ": n("4500"), "GLD": n("500"), "BOXX": n("500")}
+	p = Rebalance(holdings, 0, SplitStocks(80), 0)
+	if len(p.Orders) != 4 || p.Orders[3].Symbol != "BOXX" || p.Orders[3].Delta != n("-500") {
+		t.Errorf("switch = %+v", p.Orders)
+	}
+}
