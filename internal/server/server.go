@@ -57,8 +57,10 @@ type Config struct {
 	// Static is the web client's files, index.html at the root. Nil serves
 	// the API alone.
 	Static fs.FS
-	// Guide is the investor guide PDF, served at /guide.pdf. Nil serves none.
-	Guide []byte
+	// Guide is the investor guide PDF, served at /guide.pdf, and Review
+	// the fund review, at /fund-review.pdf. Nil serves none.
+	Guide  []byte
+	Review []byte
 	// Auth keeps the password, if there is one: while it requires one, it
 	// must be given (POST /api/login) before any other API call is
 	// answered. Nil means Password decides.
@@ -174,6 +176,9 @@ func (s *server) routes() {
 	})
 	if s.cfg.Guide != nil {
 		m.HandleFunc("GET /guide.pdf", s.guide)
+	}
+	if s.cfg.Review != nil {
+		m.HandleFunc("GET /fund-review.pdf", s.review)
 	}
 	if s.cfg.Static != nil {
 		m.Handle("/", s.static())
@@ -357,6 +362,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		"canFetch":        s.cfg.Fetcher != nil,
 		"priceSources":    s.sources(),
 		"hasGuide":        s.cfg.Guide != nil,
+		"hasReview":       s.cfg.Review != nil,
 		"version":         s.cfg.Version,
 	})
 }
@@ -489,7 +495,7 @@ func (s *server) listTxns(w http.ResponseWriter, r *http.Request) {
 		"lots":  d.Book.Lots,
 		"sales": d.Book.Sales,
 		"cash":  d.Book.Cash,
-		"kinds": ledger.Kinds, "methods": ledger.Methods, "funds": strategy.Funds,
+		"kinds": ledger.Kinds, "methods": ledger.Methods, "funds": strategy.TradingFunds,
 	})
 }
 
@@ -571,7 +577,7 @@ func (s *server) exportTxns(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) listPrices(w http.ResponseWriter, r *http.Request) {
 	doc := s.doc()
-	writeJSON(w, http.StatusOK, map[string]any{"prices": doc.Prices, "funds": strategy.Funds, "cpi": doc.CPI})
+	writeJSON(w, http.StatusOK, map[string]any{"prices": doc.Prices, "funds": strategy.AllFunds, "cpi": doc.CPI})
 }
 
 func (s *server) putPrices(w http.ResponseWriter, r *http.Request) {
@@ -776,7 +782,9 @@ func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Symbols) == 0 {
-		req.Symbols = append(append([]string{}, strategy.Funds...), doc.Settings.Benchmarks...)
+		// The reference funds for the models, the trading funds for the
+		// account, and whatever else it is compared with.
+		req.Symbols = append(append([]string{}, strategy.AllFunds...), doc.Settings.Benchmarks...)
 	}
 	if len(req.Symbols) > 25 {
 		fail(w, http.StatusBadRequest, "too many symbols at once")
@@ -1049,8 +1057,8 @@ func (s *server) calcWeeklyRatio(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) rebalance(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AsOf   day.Day           `json:"asOf"`
-		Target *strategy.Weights `json:"target"`
+		AsOf   day.Day          `json:"asOf"`
+		Target *strategy.Ticket `json:"target"`
 		// Reserve is cash to leave out; omitted means the setting.
 		Reserve *dec.D `json:"reserve"`
 	}
@@ -1115,9 +1123,16 @@ func (s *server) restore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"restored": true})
 }
 
+func (s *server) review(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `inline; filename="HHF2026-2027-Fund-Review.pdf"`)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	_, _ = w.Write(s.cfg.Review)
+}
+
 func (s *server) guide(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", `inline; filename="HHF2026-QQQ70-VTI30-Investor-Guide.pdf"`)
+	w.Header().Set("Content-Disposition", `inline; filename="HHF2026-QQQM70-VTI30-Investor-Guide.pdf"`)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	_, _ = w.Write(s.cfg.Guide)
 }

@@ -12,7 +12,7 @@
 // portfolios that hold VTI and QQQ equally ("Original", "CPIGuided-equal"):
 // on the live chart the hues belong to the portfolios as invested.
 
-export const ORDER = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'QQQ', 'GLD']
+export const ORDER = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'QQQM', 'GLDM']
 
 const COLOR = {
   account: 'var(--s-account)',
@@ -20,12 +20,14 @@ const COLOR = {
   WeeklyRatio: 'var(--s-weekly)',
   CPIGuided: 'var(--s-cpi)',
   VTI: 'var(--s-vti)',
-  QQQ: 'var(--s-qqq)',
-  GLD: 'var(--s-gld)',
+  QQQM: 'var(--s-qqq)',
+  GLDM: 'var(--s-gld)',
 }
 
-// The backtest names the same entities in its own spelling.
-const ALIAS = { hhf2026: 'HHF2026', cpiGuided: 'CPIGuided', weeklyRatio: 'WeeklyRatio', vti: 'VTI', qqq: 'QQQ', gld: 'GLD' }
+// The backtest names the same entities in its own spelling. The Nasdaq-100
+// and gold are one entity each whichever fund carries them: QQQ and GLD in
+// signals and backtests, QQQM and GLDM in the account.
+const ALIAS = { hhf2026: 'HHF2026', cpiGuided: 'CPIGuided', weeklyRatio: 'WeeklyRatio', vti: 'VTI', qqq: 'QQQM', gld: 'GLDM', QQQ: 'QQQM', GLD: 'GLDM' }
 
 const DASHES = ['6 4', '2 4', '10 3 2 3', '1 3', '12 4']
 
@@ -56,14 +58,22 @@ export function styles(keys) {
   return out
 }
 
-export const FUNDS = ['VTI', 'QQQ', 'GLD', 'TLT', 'BOXX']
+// FUNDS are the five funds orders are placed in. SIGNAL_FUNDS are the five
+// the models read: QQQ and GLD there are reference funds, used for
+// backtests and paper signals only and never bought. PRICE_FUNDS is every
+// fund the app keeps prices for.
+export const FUNDS = ['VTI', 'QQQM', 'GLDM', 'TLT', 'BOXX']
+export const SIGNAL_FUNDS = ['VTI', 'QQQ', 'GLD', 'TLT', 'BOXX']
+export const PRICE_FUNDS = [...SIGNAL_FUNDS, 'QQQM', 'GLDM']
+export const TRADED_AS = { QQQ: 'QQQM', GLD: 'GLDM' }
+export const REFERENCE_NOTE = 'Trade QQQM and GLDM. QQQ and GLD are reference funds: they supply the prices for backtests and for the models’ paper signals, and never go on an order ticket.'
 
 // byAllocation orders holdings for a list or a ring: the largest share
 // first. Equal shares fall back to the second field given (a target, say),
 // then to the funds' usual order, then to the name, so the order is the
 // same every time.
 export function byAllocation(lines, field, then) {
-  const place = (sym) => { const i = FUNDS.indexOf(sym); return i < 0 ? FUNDS.length : i }
+  const place = (sym) => { const i = FUNDS.indexOf(TRADED_AS[sym] || sym); return i < 0 ? FUNDS.length : i }
   return [...lines].sort((a, b) => (b[field] || 0) - (a[field] || 0)
     || (then ? (b[then] || 0) - (a[then] || 0) : 0)
     || place(a.sym) - place(b.sym)
@@ -77,5 +87,5 @@ export function byAllocation(lines, field, then) {
 // slice is always named beside the ring as well.
 const SLICE = { TLT: 'var(--slice-tlt)', BOXX: 'var(--slice-boxx)', Cash: 'var(--slice-cash)' }
 export function sliceStyle(key) {
-  return { color: COLOR[key] || SLICE[key] || 'var(--slice-other)' }
+  return { color: COLOR[entityOf(key)] || SLICE[key] || 'var(--slice-other)' }
 }

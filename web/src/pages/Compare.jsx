@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
-import { useApp, useLoad } from '../hooks.js'
-import { Load, PageHead, Notice, Gain, Key, Tile, toneOf } from '../ui/bits.jsx'
+import { useApp, useLoad, useAction } from '../hooks.js'
+import { openReview } from '../api.js'
+import { fromReturns, fromValues, fromPoints, merged, yearsOf, yearTable } from '../monthly.js'
+import { Load, PageHead, Notice, Gain, Key, Tile, Status, toneOf } from '../ui/bits.jsx'
 import Chips, { toggled } from '../ui/Chips.jsx'
 import ZoomChart, { useChartWindow } from '../charts/ZoomChart.jsx'
 import { cropAll, domainOf, fit, perYear } from '../charts/window.js'
@@ -9,8 +11,9 @@ import { money, money0, moneyCompact, pct, signedPct, fixed, date, dayNumber, fr
 
 // The guide's monthly comparison: the original portfolio, both models alone
 // and VTI.
-const DEFAULT_ON = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'GLD', 'Original']
+const DEFAULT_ON = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'GLDM', 'Original']
 const BACKTEST_ON = ['hhf2026', 'weeklyRatio', 'cpiGuided', 'vti', 'qqq', 'gld']
+const MONTHLY_ON = ['hhf2026', 'account', 'vti', 'qqq', 'gld']
 
 export default function Compare() {
   const { asOf } = useApp()
@@ -25,7 +28,7 @@ export default function Compare() {
             ? <div className="card empty"><h2>Nothing to compare yet</h2><p>Comparisons start once the account has been open for two market days.</p></div>
             : <Live p={p} />)}
         </Load>
-        <Load state={backtest}>{(b) => <Backtest b={b} />}</Load>
+        <Load state={backtest}>{(b) => <><Monthly b={b} p={perf.data} /><Backtest b={b} /></>}</Load>
       </div>
     </>
   )
@@ -73,7 +76,8 @@ function Live({ p }) {
           <h2>{win ? `Return, ${span}` : 'Return since you started'}</h2>
           <span className="sub">
             Each line is the gain on money invested {win ? 'on the first day shown' : 'at your start date'}. Deposits and withdrawals do not move your line.
-            {paper && ' The strategy lines are paper portfolios begun that day: 70% of stocks in QQQ unless the name says 50/50.'}
+            {paper && ' The strategy lines are paper portfolios begun that day, worked out in the reference funds QQQ and GLD: 70% of stocks in the Nasdaq-100 unless the name says 50/50.'}
+            {' '}The fund lines are the funds you trade: VTI, QQQM and GLDM.
           </span>
         </div>
         <Chips items={all} on={on} toggle={(k) => setOn((cur) => toggled(cur, k))} label="Series shown" />
@@ -158,16 +162,15 @@ function Backtest({ b }) {
       )}
       <div className="card stack">
         <div>
-          <h2>The original study, month by month</h2>
+          <h2>Simulated growth, month by month</h2>
           <span className="sub">
-            {b.note} The line named Original HHF2026 is the strategy itself with the stock funds equal; for HHF2026 as invested the guide
-            gives only the totals in the table above.
-            {b.goldMissing && ` GLD buy and hold is not drawn: its history could not be fetched (${b.goldMissing.split('\n').pop()}).`}
+            {b.note}
+            {b.goldMissing && ` GLDM* buy and hold is not drawn: GLD’s history could not be fetched (${b.goldMissing.split('\n').pop()}).`}
             {win && ` Shown from ${span}: every line restarts at $10,000 on the first day shown.`}
           </span>
         </div>
         <Chips items={all} on={on} toggle={(k) => setOn((cur) => toggled(cur, k))} label="Backtest series shown" />
-        <ZoomChart series={shown} rebase="growth" start={10000} window={zoomed} domain={domain} format={moneyCompact} tip={money} logScale height={320} legend={false} label="Simulated growth of $10,000 with the stock funds equal, month-ends" />
+        <ZoomChart series={shown} rebase="growth" start={10000} window={zoomed} domain={domain} format={moneyCompact} tip={money} logScale height={320} legend={false} label="Simulated growth of $10,000, month-ends" />
         {win && (
           <div className="scroll">
             <table>
@@ -197,6 +200,97 @@ function Backtest({ b }) {
         )}
       </div>
     </>
+  )
+}
+
+// Monthly is the table of monthly returns, a calendar year to a page: the
+// strategy as the guide simulates it through November 2026 and on paper
+// since, beside the account itself and a chosen few comparisons.
+function Monthly({ b, p }) {
+  const review = useAction()
+  const { session } = useApp()
+  const columns = useMemo(() => {
+    const sim = Object.fromEntries(b.series.map((s) => [s.key, s.returns ? fromReturns(b.months[0], s.returns) : fromValues(b.months, s.values, 10000)]))
+    const curve = (key) => {
+      const c = p && p.curves.find((x) => x.key === key)
+      return c ? fromPoints(c.points) : null
+    }
+    const cols = [
+      { key: 'hhf2026', label: 'HHF2026', months: merged(sim.hhf2026, curve('HHF2026')) },
+      { key: 'account', label: 'Your account', months: p ? fromPoints(p.points.map((x) => ({ date: x.date, value: x.index }))) : new Map() },
+      b.minis && { key: 'minis', label: 'With QQQM and GLDM', months: fromReturns(b.minis.first, b.minis.returns) },
+      { key: 'original', label: 'Original, 50/50', months: merged(sim.original, curve('Original')) },
+      { key: 'cpiGuided', label: 'CPIGuided', months: merged(sim.cpiGuided, curve('CPIGuided')) },
+      { key: 'weeklyRatio', label: 'WeeklyRatio', months: merged(sim.weeklyRatio, curve('WeeklyRatio')) },
+      { key: 'vti', label: 'VTI', months: merged(sim.vti, curve('VTI')) },
+      { key: 'qqq', label: 'QQQM*', months: merged(sim.qqq, curve('QQQM')) },
+      { key: 'gld', label: 'GLDM*', months: merged(sim.gld, curve('GLDM')) },
+    ].filter((c) => c && c.months.size > 0)
+    const st = styles(cols.map((c) => c.key))
+    return cols.map((c) => ({ ...c, ...(c.key === 'minis' ? { color: 'var(--s-other)', dash: '2 4' } : st[c.key]) }))
+  }, [b, p])
+  const years = useMemo(() => yearsOf(columns), [columns])
+  const [on, setOn] = useState(() => new Set(MONTHLY_ON))
+  const [picked, setYear] = useState(null)
+  const year = picked && years.includes(picked) ? picked : years[years.length - 1]
+  const shown = columns.filter((c) => on.has(c.key))
+  const t = yearTable(shown, year)
+  const at = years.indexOf(year)
+  const lastSim = b.months[b.months.length - 1]
+  const liveFrom = p && p.points.length ? p.points[0].date : null
+  const hasLive = liveFrom && Number(liveFrom.slice(0, 4)) <= year && shown.some((c) => c.key !== 'minis' && t.rows.some((r, i) => r.key > lastSim && r.cells[shown.indexOf(c)] !== null))
+
+  return (
+    <div className="card stack">
+      <div>
+        <h2>Monthly returns</h2>
+        <span className="sub">
+          One calendar year to a page. Through {monthName(lastSim)} these are the guide’s simulation (pages 31 to 33), after modeled trading costs and before tax.
+          {' '}* QQQ and GLD, the reference funds, in the simulated months.
+        </span>
+      </div>
+      <Chips items={columns} on={on} toggle={(k) => setOn((cur) => toggled(cur, k))} label="Columns shown" />
+      <div className="pager" role="group" aria-label="Year shown">
+        <button type="button" className="chip" disabled={at <= 0} onClick={() => setYear(years[at - 1])} aria-label="Previous year">◀</button>
+        <select value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="Year">
+          {years.map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+        <button type="button" className="chip" disabled={at >= years.length - 1} onClick={() => setYear(years[at + 1])} aria-label="Next year">▶</button>
+        <span className="sub">{at + 1} of {years.length}</span>
+      </div>
+      {shown.length === 0 ? <p className="muted">Choose a column to show.</p> : (
+        <div className="scroll">
+          <table className="monthly">
+            <thead><tr><th className="left">{year}</th>{shown.map((c) => <th key={c.key}><Key color={c.color} dash={c.dash} />{c.label}</th>)}</tr></thead>
+            <tbody>
+              {t.rows.map((r) => (
+                <tr key={r.key}>
+                  <td className="left">{r.month}{liveFrom && r.key === liveFrom.slice(0, 7) && r.key > lastSim ? ' †' : ''}</td>
+                  {r.cells.map((v, j) => <td key={shown[j].key}>{v === null ? <span className="muted">–</span> : <Gain percent={v} />}</td>)}
+                </tr>
+              ))}
+              <tr className="total">
+                <td className="left">Total</td>
+                {t.totals.map((x, j) => (
+                  <td key={shown[j].key}>
+                    {x.value === null ? '–' : <Gain percent={x.value} />}
+                    {x.count > 0 && x.count < 12 && <div className="sub">{x.count} month{x.count === 1 ? '' : 's'}</div>}
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="sub">
+        Totals compound the months shown. A dash is a month the column has nothing for.
+        {b.minis && on.has('minis') && ` ${b.minis.note}`}
+        {hasLive && ` After ${monthName(lastSim)} the figures are live: your account’s time-weighted return, the strategy’s paper portfolio begun on ${date(liveFrom)}, and VTI, QQQM and GLDM themselves bought that day.`}
+        {hasLive && liveFrom.slice(0, 4) === String(year) && ` † From ${date(liveFrom)}, not the whole month.`}
+        {session.hasReview && <> <button type="button" className="plain" disabled={review.busy} onClick={() => review.run(openReview, { quiet: true })}>Open the fund review (PDF)</button></>}
+      </p>
+      <Status action={review} />
+    </div>
   )
 }
 

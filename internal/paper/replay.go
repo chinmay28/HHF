@@ -102,7 +102,7 @@ type MonthEnd struct {
 	// holds it, and Invest the same for the investment portfolio: 70% of
 	// the stocks in QQQ and 30% in VTI.
 	Target strategy.Weights `json:"target"`
-	Invest strategy.Weights `json:"invest"`
+	Invest strategy.Ticket  `json:"invest"`
 
 	CPIGuided   float64 `json:"cpiGuided"`
 	WeeklyRatio float64 `json:"weeklyRatio"`
@@ -149,7 +149,7 @@ type Cycle struct {
 	// Target is the model's own and Invest the investment portfolio's.
 	Changed bool             `json:"changed"`
 	Target  strategy.Weights `json:"target"`
-	Invest  strategy.Weights `json:"invest"`
+	Invest  strategy.Ticket  `json:"invest"`
 	// Active is the model the strategy was following. The review is an
 	// instruction to the investor only when it is WeeklyRatio.
 	Active strategy.Model `json:"active"`
@@ -174,7 +174,7 @@ type Week struct {
 	// the investment portfolio. It becomes WeeklyRatio's target only at an
 	// eligible close in a later week.
 	Signal strategy.Weights `json:"signal"`
-	Invest strategy.Weights `json:"invest"`
+	Invest strategy.Ticket  `json:"invest"`
 }
 
 // Ready describes WeeklyRatio's next review once the signal it will use is
@@ -187,7 +187,7 @@ type Ready struct {
 	Model   strategy.Model   `json:"model,omitempty"`
 	Changed bool             `json:"changed"`
 	Target  strategy.Weights `json:"target"`
-	Invest  strategy.Weights `json:"invest"`
+	Invest  strategy.Ticket  `json:"invest"`
 }
 
 // Halt says where and why the replay stopped short of the date asked for.
@@ -235,8 +235,8 @@ type Result struct {
 	StockTarget       float64          `json:"stockTarget"`
 	CPIGuidedTarget   strategy.Weights `json:"cpiGuidedTarget"`
 	WeeklyRatioTarget strategy.Weights `json:"weeklyRatioTarget"`
-	CPIGuidedInvest   strategy.Weights `json:"cpiGuidedInvest"`
-	WeeklyRatioInvest strategy.Weights `json:"weeklyRatioInvest"`
+	CPIGuidedInvest   strategy.Ticket  `json:"cpiGuidedInvest"`
+	WeeklyRatioInvest strategy.Ticket  `json:"weeklyRatioInvest"`
 	CPIGuidedHeld     strategy.Weights `json:"cpiGuidedHeld"`
 	WeeklyRatioHeld   strategy.Weights `json:"weeklyRatioHeld"`
 	// Funded is the session the funded portfolios began at, zero if they
@@ -601,10 +601,10 @@ type track struct {
 // filled from.
 func newTracks() []track {
 	return []track{
-		{qqq: strategy.QQQShare},
+		{qqq: strategy.NasdaqShare},
 		{qqq: 0.5},
-		{follow: strategy.CPIGuided, qqq: strategy.QQQShare},
-		{follow: strategy.WeeklyRatio, qqq: strategy.QQQShare},
+		{follow: strategy.CPIGuided, qqq: strategy.NasdaqShare},
+		{follow: strategy.WeeklyRatio, qqq: strategy.NasdaqShare},
 		{follow: strategy.CPIGuided, qqq: 0.5},
 	}
 }

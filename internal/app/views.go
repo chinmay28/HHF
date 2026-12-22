@@ -203,8 +203,8 @@ type RebalanceView struct {
 	AsOf  day.Day        `json:"asOf"`
 	Model strategy.Model `json:"model,omitempty"`
 	// Target is what the account is to hold: an investment target, with
-	// 70% of its stocks in QQQ and 30% in VTI.
-	Target strategy.Weights `json:"target"`
+	// 70% of its stocks in QQQM and 30% in VTI.
+	Target strategy.Ticket `json:"target"`
 	// Problem says why the target cannot be used, or is empty.
 	Problem string          `json:"problem,omitempty"`
 	Plan    strategy.Plan   `json:"plan"`
@@ -219,7 +219,7 @@ type RebalanceView struct {
 // of a date. A nil target means the active model's, as the investment
 // portfolio holds it. reserve is cash to leave uninvested; negative means
 // the setting.
-func BuildRebalance(doc store.Doc, asOf day.Day, target *strategy.Weights, reserve dec.D) (RebalanceView, error) {
+func BuildRebalance(doc store.Doc, asOf day.Day, target *strategy.Ticket, reserve dec.D) (RebalanceView, error) {
 	d, err := Derive(doc)
 	if err != nil {
 		return RebalanceView{}, err
@@ -240,7 +240,7 @@ func BuildRebalance(doc store.Doc, asOf day.Day, target *strategy.Weights, reser
 		v.Plan = strategy.Plan{Orders: []strategy.Order{}}
 		return v, nil
 	}
-	if msg := v.Target.CheckInvest(); msg != "" {
+	if msg := v.Target.Check(); msg != "" {
 		v.Problem = "The target fails the guide's audit check: " + msg + "."
 	}
 
@@ -256,7 +256,7 @@ func BuildRebalance(doc store.Doc, asOf day.Day, target *strategy.Weights, reser
 			holdings[sym] = n.Mul(dec.FromFloat(bar.Close)).RoundCents()
 		}
 	}
-	for _, f := range strategy.Funds {
+	for _, f := range strategy.TradingFunds {
 		if _, ok := priceOf[f]; !ok {
 			if bar, ok := d.Prices.Latest(f, asOf); ok {
 				priceOf[f] = bar.Close

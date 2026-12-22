@@ -61,8 +61,8 @@ func Default() Profile {
 		NIIT:               0.038,
 		State:              0.113,
 		LossLimit:          dec.Int(3000),
-		CollectibleSymbols: []string{"GLD"},
-		QualifiedSymbols:   []string{"VTI", "QQQ"},
+		CollectibleSymbols: []string{"GLDM", "GLD"},
+		QualifiedSymbols:   []string{"VTI", "QQQM", "QQQ"},
 	}
 }
 

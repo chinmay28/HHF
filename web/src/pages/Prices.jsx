@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, download } from '../api.js'
 import { useApp, useLoad, useAction } from '../hooks.js'
 import { Load, PageHead, Notice, Status, FileButton, Field } from '../ui/bits.jsx'
-import { FUNDS } from '../series.js'
+import { PRICE_FUNDS as FUNDS, REFERENCE_NOTE } from '../series.js'
 import { money, num, date, monthName, fixed, parseNumber } from '../format.js'
 
-const OPENS = ['VTI', 'QQQ', 'GLD'] // CPIGuided trades at these funds' opens
+const OPENS = ['VTI', 'QQQ', 'GLD'] // CPIGuided's paper account trades at these funds' opens
+// What each fund's prices are for.
+const USE = { QQQ: 'reference: signals only', GLD: 'reference: signals only', QQQM: 'traded: values the account', GLDM: 'traded: values the account' }
 
 const WHY = {
   week: 'the week’s last close',
@@ -97,7 +99,8 @@ function Needs({ m }) {
 
 const emptyRow = () => ({ close: '', open: '', dividend: '' })
 
-// SessionForm enters one session's prices for the five funds at once.
+// SessionForm enters one session's prices at once: the five funds the
+// models read, and the two traded in place of QQQ and GLD.
 function SessionForm({ p, need, asOf }) {
   const start = need && need.date <= asOf ? need.date : asOf
   const [when, setWhen] = useState(start)
@@ -146,7 +149,7 @@ function SessionForm({ p, need, asOf }) {
     <form className="card stack" onSubmit={submit}>
       <div>
         <h2>Enter a session</h2>
-        <span className="sub">Opens are needed only on a month’s first session, and a dividend only on its ex-date (cash per share).</span>
+        <span className="sub">Opens are needed only on a month’s first session, and a dividend only on its ex-date (cash per share). {REFERENCE_NOTE} The models need the first five; QQQM and GLDM only value what you hold.</span>
       </div>
       <div className="form">
         <Field label="Session date"><input type="date" value={when} max={asOf} onChange={(e) => e.target.value && setWhen(e.target.value)} /></Field>
@@ -159,7 +162,7 @@ function SessionForm({ p, need, asOf }) {
               const r = rows[f] || emptyRow()
               return (
                 <tr key={f}>
-                  <td><b>{f}</b></td>
+                  <td><b>{f}</b>{USE[f] && <div className="sub">{USE[f]}</div>}</td>
                   <td><input inputMode="decimal" aria-label={`${f} close`} value={r.close} onChange={(e) => set(f, { close: e.target.value })} /></td>
                   <td>{OPENS.includes(f)
                     ? <input inputMode="decimal" aria-label={`${f} open`} value={r.open} onChange={(e) => set(f, { open: e.target.value })} />

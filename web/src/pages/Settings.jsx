@@ -185,7 +185,7 @@ function SettingsForm({ s }) {
           {text('carryLong', 'Long-term loss carried in, $')}
         </div>
         <div className="form">
-          <Field label="Funds taxed as collectibles" hint="Physical gold funds such as GLD.">
+          <Field label="Funds taxed as collectibles" hint="Physical gold funds such as GLDM and GLD.">
             <input value={f.collectibleSymbols} onChange={(e) => set({ collectibleSymbols: e.target.value })} />
           </Field>
           <Field label="Funds whose dividends are usually qualified">

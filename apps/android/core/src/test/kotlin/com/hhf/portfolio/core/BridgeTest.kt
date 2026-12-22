@@ -32,9 +32,9 @@ class BridgeTest {
     @Test
     fun openCarriesTheFile() {
         val pdf = ByteArray(420_000) { (it % 251).toByte() }
-        val r = BridgeRequest.parse(message("open", "HHF2026-QQQ70-VTI30-Investor-Guide.pdf", "application/pdf", b64(pdf))).getOrThrow()
+        val r = BridgeRequest.parse(message("open", "HHF2026-QQQM70-VTI30-Investor-Guide.pdf", "application/pdf", b64(pdf))).getOrThrow()
         val file = (r as BridgeRequest.OpenFile).file
-        assertEquals("HHF2026-QQQ70-VTI30-Investor-Guide.pdf", file.name)
+        assertEquals("HHF2026-QQQM70-VTI30-Investor-Guide.pdf", file.name)
         assertEquals("application/pdf", file.mime)
         assertArrayEquals(pdf, file.bytes)
     }

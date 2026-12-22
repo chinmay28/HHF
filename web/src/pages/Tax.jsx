@@ -208,7 +208,7 @@ function Budget({ t }) {
     <div className="card">
       <h2>What tax can absorb</h2>
       <span className="sub">
-        In the guide’s 2017–2026 test, the 70% QQQ and 30% VTI stock mix led the version it replaced, VLUE and MTUM, by 0.354 points a year before tax.
+        In the guide’s 2017–2026 test, the 70% Nasdaq-100 and 30% VTI stock mix led the version it replaced, VLUE and MTUM, by 0.354 points a year before tax.
         Extra gains realized short-term have a tax price to set against that.
       </span>
       <div className="tiles">

@@ -153,7 +153,7 @@ func BuildOverview(doc store.Doc, asOf day.Day) (Overview, error) {
 	})
 	var oldest day.Day
 	for _, s := range symbols {
-		h := Holding{Symbol: s, Shares: shares[s], Basis: basis[s], Target: o.Active.Target.Of(s)}
+		h := Holding{Symbol: s, Shares: shares[s], Basis: basis[s], Target: targetOf(o.Active.Target, s, shares)}
 		if bar, ok := d.Prices.Latest(s, asOf); ok {
 			h.Price, h.PriceDate = bar.Close, bar.Date
 			if m, ok := d.Market.At(s, bar.Date); !ok || m.Close == 0 {
@@ -172,8 +172,10 @@ func BuildOverview(doc store.Doc, asOf day.Day) (Overview, error) {
 	// A fund the target wants and the account does not hold still gets a
 	// row, so the drift shows.
 	if !o.Empty {
-		for _, s := range strategy.Funds {
-			if _, held := shares[s]; !held && o.Active.Target.Of(s) > 0 {
+		for _, s := range strategy.TradingFunds {
+			_, held := shares[s]
+			_, heldAsReference := shares[strategy.ReferenceFund(s)]
+			if !held && !heldAsReference && o.Active.Target.Of(s) > 0 {
 				o.Holdings = append(o.Holdings, Holding{Symbol: s, Target: o.Active.Target.Of(s)})
 			}
 		}
@@ -213,13 +215,31 @@ func BuildOverview(doc store.Doc, asOf day.Day) (Overview, error) {
 	return o, nil
 }
 
+// fundRank orders holdings: the five funds in the guide's order, a
+// reference fund beside its trading fund, then everything else.
 func fundRank(symbol string) int {
-	for i, f := range strategy.Funds {
+	symbol = strategy.TradingFund(symbol)
+	for i, f := range strategy.TradingFunds {
 		if f == symbol {
 			return i
 		}
 	}
-	return len(strategy.Funds)
+	return len(strategy.TradingFunds)
+}
+
+// targetOf is the target weight to show against a holding. A trading fund
+// has its ticket weight. A reference fund held instead (QQQ bought before
+// QQQM was adopted, and no QQQM since) is the same exposure and is shown
+// against that weight; held alongside its trading fund it has none of its
+// own, so the target is counted once.
+func targetOf(t strategy.Ticket, symbol string, shares map[string]dec.D) float64 {
+	if !strategy.ReferenceOnly(symbol) {
+		return t.Of(symbol)
+	}
+	if _, both := shares[strategy.TradingFund(symbol)]; both {
+		return 0
+	}
+	return t.Of(strategy.TradingFund(symbol))
 }
 
 // alerts works out what needs attention.

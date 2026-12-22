@@ -3,7 +3,7 @@ import { Load, Notice, PageHead, Tile, Gain, toneOf, Key } from '../ui/bits.jsx'
 import ZoomChart from '../charts/ZoomChart.jsx'
 import { pageHref } from '../App.jsx'
 import Donut from '../charts/Donut.jsx'
-import { FUNDS, sliceStyle, byAllocation } from '../series.js'
+import { sliceStyle, byAllocation } from '../series.js'
 import { money, money0, moneyCompact, signedMoney, signedPct, pct, points, num, date, shortDate, dayNumber, weights, fixed, humanDates } from '../format.js'
 
 export default function Dashboard() {
@@ -100,9 +100,10 @@ function ValueChart({ points: pts }) {
 // tick for the target. A fund has the same color in all three.
 function Holdings({ o }) {
   const target = (o.active && o.active.target) || {}
-  const held = Object.fromEntries(o.holdings.filter((h) => h.shares > 0).map((h) => [h.symbol, h]))
-  const symbols = [...FUNDS.filter((f) => held[f] || target[f] > 0), ...Object.keys(held).filter((s) => !FUNDS.includes(s))]
-  const listed = symbols.map((sym) => ({ sym, weight: held[sym] ? held[sym].weight : 0, target: target[sym] || 0 }))
+  // The server lists every holding and every fund the target wants, each
+  // with the target it is held against (QQQ or GLD bought before orders
+  // moved to QQQM and GLDM count toward those funds' targets).
+  const listed = o.holdings.filter((h) => h.shares > 0 || h.target > 0).map((h) => ({ sym: h.symbol, weight: h.weight || 0, target: h.target || 0 }))
   if (o.cashPct > 0.05) listed.push({ sym: 'Cash', weight: o.cashPct, target: 0 })
   // Largest holding first, in the list and around each ring.
   const lines = byAllocation(listed, 'weight', 'target')
@@ -114,7 +115,7 @@ function Holdings({ o }) {
       <h2>Holdings</h2>
       <span className="sub">
         {hasTarget
-          ? <>Share of the account in each fund, beside {o.active.model}’s target: {weights(target)}. The tick on each bar marks the target.</>
+          ? <>Share of the account in each fund, beside {o.active.model}’s target: {weights(target)}. The tick on each bar marks the target. Orders use QQQM and GLDM; QQQ and GLD are for signals and backtests only.</>
           : 'Share of the account in each fund.'}
       </span>
       <div className="pies">
@@ -177,7 +178,7 @@ function ModelCard({ o }) {
   return (
     <div className="card">
       <h2>Strategy</h2>
-      <span className="sub">HHF2026 follows whichever of its two models led over the last twelve months, with 70% of its stocks in QQQ and 30% in VTI.</span>
+      <span className="sub">HHF2026 follows whichever of its two models led over the last twelve months, with 70% of its stocks in QQQM and 30% in VTI, and its gold in GLDM.</span>
       <dl className="facts">
         <dt>Selected</dt>
         <dd><b>{a.model}</b>{a.since ? ` since ${date(a.since)}` : ''}</dd>

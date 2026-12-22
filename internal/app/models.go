@@ -115,11 +115,11 @@ func summary(res paper.Result) paper.Result {
 	return res
 }
 
-// weightsText writes a target the way an order ticket would be read out:
-// "45% VTI, 45% QQQ, 5% GLD, 5% BOXX".
-func weightsText(w strategy.Weights) string {
+// weightsText writes a ticket the way it would be read out:
+// "27% VTI, 63% QQQM, 5% GLDM, 5% BOXX".
+func weightsText(w strategy.Ticket) string {
 	var parts []string
-	for _, f := range strategy.Funds {
+	for _, f := range strategy.TradingFunds {
 		if v := w.Of(f); v > 0 {
 			parts = append(parts, strconv.FormatFloat(roundTo(v, 2), 'f', -1, 64)+"% "+f)
 		}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -228,4 +229,40 @@ func TestConcurrentUpdates(t *testing.T) {
 			t.Errorf("%d of 20 updates landed", len(d.Txns))
 		}
 	})
+}
+
+// A record written before orders moved to QQQM and GLDM lists only the
+// reference funds in its tax settings. Reading it adds the funds traded
+// in their place, once, so GLDM is taxed as the collectible it is.
+func TestOlderRecordGainsTheTradingFunds(t *testing.T) {
+	doc := NewDoc()
+	doc.Settings.Tax.CollectibleSymbols = []string{"GLD", "IAU"}
+	doc.Settings.Tax.QualifiedSymbols = []string{"VTI", "QQQ"}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // reading it twice changes nothing more
+		got, err := Decode(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, q := strings.Join(got.Settings.Tax.CollectibleSymbols, " "), strings.Join(got.Settings.Tax.QualifiedSymbols, " "); c != "GLD GLDM IAU" || q != "VTI QQQ QQQM" {
+			t.Fatalf("collectibles %q, qualified %q", c, q)
+		}
+		if b, err = json.Marshal(got); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A new record starts with both.
+	fresh := NewDoc()
+	if c := strings.Join(fresh.Settings.Tax.CollectibleSymbols, " "); c != "GLDM GLD" {
+		t.Errorf("a new record's collectibles = %q", c)
+	}
+	// A list without the reference funds is left as it is.
+	doc.Settings.Tax.CollectibleSymbols = []string{"IAU"}
+	b, _ = json.Marshal(doc)
+	if got, _ := Decode(b); strings.Join(got.Settings.Tax.CollectibleSymbols, " ") != "IAU" {
+		t.Errorf("collectibles = %v", got.Settings.Tax.CollectibleSymbols)
+	}
 }

@@ -14,7 +14,7 @@ type Active struct {
 	// ModelTarget is the model's own, with the stock funds equal, which
 	// its paper account holds. TargetAsOf is the close the target was
 	// adopted at (zero if it predates the record).
-	Target      Weights `json:"target"`
+	Target      Ticket  `json:"target"`
 	ModelTarget Weights `json:"modelTarget"`
 	TargetAsOf  day.Day `json:"targetAsOf,omitempty"`
 }

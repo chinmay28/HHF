@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -135,7 +136,7 @@ func TestWeeklyRatioTarget(t *testing.T) {
 		if msg := got.CheckModel(); msg != "" {
 			t.Errorf("%s: %s", c.name, msg)
 		}
-		if msg := Invest(got).CheckInvest(); msg != "" {
+		if msg := Invest(got).Check(); msg != "" {
 			t.Errorf("%s, invested: %s", c.name, msg)
 		}
 	}
@@ -189,17 +190,17 @@ func TestWeightsCheck(t *testing.T) {
 	}
 	// Unequal stock weights are wrong for a model's own target and right
 	// for the investment portfolio's, and the reverse.
-	model, invest := Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}
-	if model.Check() != "" || invest.Check() != "" {
+	model, invest := Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}
+	if model.Check() != "" {
 		t.Error("a sound target failed the checks every target must pass")
 	}
-	if model.CheckInvest() == "" || invest.CheckModel() == "" {
+	if (Ticket{VTI: 45, QQQM: 45, GLDM: 5, BOXX: 5}).Check() == "" || (Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}).CheckModel() == "" {
 		t.Error("a target passed the other kind's check")
 	}
-	if msg := invest.CheckInvest(); msg != "" {
+	if msg := invest.Check(); msg != "" {
 		t.Errorf("an investment target: %s", msg)
 	}
-	if (Weights{VTI: 27, QQQ: 63, GLD: 5, TLT: 5, BOXX: 5}).CheckInvest() == "" {
+	if (Ticket{VTI: 27, QQQM: 63, GLDM: 5, TLT: 5, BOXX: 5}).Check() == "" {
 		t.Error("an investment target holding both TLT and BOXX passed")
 	}
 	if got := SplitStocks(70); got != (Weights{VTI: 35, QQQ: 35, GLD: 30}) {
@@ -349,7 +350,7 @@ func TestEventsOrder(t *testing.T) {
 func TestRebalanceFirstPurchases(t *testing.T) {
 	weekly := Invest(Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5})
 	p := Rebalance(nil, n("10000"), weekly, 0)
-	want := map[string]string{"VTI": "2700", "QQQ": "6300", "GLD": "500", "BOXX": "500"}
+	want := map[string]string{"VTI": "2700", "QQQM": "6300", "GLDM": "500", "BOXX": "500"}
 	if len(p.Orders) != 4 {
 		t.Fatalf("orders = %+v (TLT has a zero target and no holding: skip it)", p.Orders)
 	}
@@ -365,7 +366,7 @@ func TestRebalanceFirstPurchases(t *testing.T) {
 	// CPIGuided at its 75.9038% stock target. The three round to a cent
 	// more than $10,000, and gold absorbs it.
 	p = Rebalance(nil, n("10000"), Invest(SplitStocks(75.90383447734932)), 0)
-	want = map[string]string{"VTI": "2277.12", "QQQ": "5313.27", "GLD": "2409.61"}
+	want = map[string]string{"VTI": "2277.12", "QQQM": "5313.27", "GLDM": "2409.61"}
 	if len(p.Orders) != 3 {
 		t.Fatalf("CPIGuided orders = %+v", p.Orders)
 	}
@@ -379,7 +380,7 @@ func TestRebalanceFirstPurchases(t *testing.T) {
 	}
 
 	p = Rebalance(nil, n("20000"), weekly, 0)
-	want = map[string]string{"VTI": "5400", "QQQ": "12600", "GLD": "1000", "BOXX": "1000"}
+	want = map[string]string{"VTI": "5400", "QQQM": "12600", "GLDM": "1000", "BOXX": "1000"}
 	for _, o := range p.Orders {
 		if o.Target != n(want[o.Symbol]) {
 			t.Errorf("$20,000 %s: %v, want %s", o.Symbol, o.Target, want[o.Symbol])
@@ -390,8 +391,8 @@ func TestRebalanceFirstPurchases(t *testing.T) {
 func TestRebalanceNeverOverspends(t *testing.T) {
 	// Two 50% targets of $148,396.81 each round up to $74,198.41, a cent
 	// more than there is. The largest target gives the cent back.
-	holdings := map[string]dec.D{"VTI": n("76065.75"), "QQQ": n("72321.06")}
-	p := Rebalance(holdings, n("10"), Weights{VTI: 50, QQQ: 50}, 0)
+	holdings := map[string]dec.D{"VTI": n("76065.75"), "QQQM": n("72321.06")}
+	p := Rebalance(holdings, n("10"), Ticket{VTI: 50, QQQM: 50}, 0)
 	var sum dec.D
 	for _, o := range p.Orders {
 		sum += o.Target
@@ -410,17 +411,17 @@ func TestRebalanceNeverOverspends(t *testing.T) {
 func TestRebalanceExistingPortfolio(t *testing.T) {
 	// Page 10: gold worth $1,250 against a $1,000 target is a $250 sale.
 	holdings := map[string]dec.D{
-		"VTI": n("5300"), "QQQ": n("12450"), "GLD": n("1250"), "BOXX": n("1000"),
+		"VTI": n("5300"), "QQQM": n("12450"), "GLDM": n("1250"), "BOXX": n("1000"),
 	}
-	p := Rebalance(holdings, 0, Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}, 0)
+	p := Rebalance(holdings, 0, Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}, 0)
 	by := map[string]Order{}
 	for _, o := range p.Orders {
 		by[o.Symbol] = o
 	}
-	if by["GLD"].Delta != n("-250") {
-		t.Errorf("gold order = %+v", by["GLD"])
+	if by["GLDM"].Delta != n("-250") {
+		t.Errorf("gold order = %+v", by["GLDM"])
 	}
-	if by["VTI"].Delta != n("100") || by["QQQ"].Delta != n("150") || by["BOXX"].Delta != 0 {
+	if by["VTI"].Delta != n("100") || by["QQQM"].Delta != n("150") || by["BOXX"].Delta != 0 {
 		t.Errorf("orders = %+v", p.Orders)
 	}
 	if p.Buys != p.Sells || p.CashAfter != 0 {
@@ -429,7 +430,7 @@ func TestRebalanceExistingPortfolio(t *testing.T) {
 
 	// A reserve stays in cash, and a holding outside the target is sold.
 	holdings = map[string]dec.D{"VTI": n("5000"), "SPY": n("1000")}
-	p = Rebalance(holdings, n("4100"), Weights{VTI: 50, QQQ: 50}, n("100"))
+	p = Rebalance(holdings, n("4100"), Ticket{VTI: 50, QQQM: 50}, n("100"))
 	if p.Investable != n("10000") || p.CashAfter != n("100") {
 		t.Errorf("reserve: %+v", p)
 	}
@@ -439,8 +440,8 @@ func TestRebalanceExistingPortfolio(t *testing.T) {
 	}
 
 	// A switch to CPIGuided drops BOXX: it is held, so it gets a sell line.
-	holdings = map[string]dec.D{"VTI": n("4500"), "QQQ": n("4500"), "GLD": n("500"), "BOXX": n("500")}
-	p = Rebalance(holdings, 0, SplitStocks(80), 0)
+	holdings = map[string]dec.D{"VTI": n("4500"), "QQQM": n("4500"), "GLDM": n("500"), "BOXX": n("500")}
+	p = Rebalance(holdings, 0, Invest(SplitStocks(80)), 0)
 	if len(p.Orders) != 4 || p.Orders[3].Symbol != "BOXX" || p.Orders[3].Delta != n("-500") {
 		t.Errorf("switch = %+v", p.Orders)
 	}
@@ -450,45 +451,147 @@ func TestRebalanceExistingPortfolio(t *testing.T) {
 func TestInvest(t *testing.T) {
 	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 	cases := []struct {
-		name        string
-		model, want Weights
+		name  string
+		model Weights
+		want  Ticket
 	}{
 		// Page 2: a 70% stock target is 49% QQQ and 21% VTI.
-		{"70% stocks", SplitStocks(70), Weights{VTI: 21, QQQ: 49, GLD: 30}},
+		{"70% stocks", SplitStocks(70), Ticket{VTI: 21, QQQM: 49, GLDM: 30}},
 		// Page 2: 80% stocks and 20% gold of $10,000 is $5,600, $2,400, $2,000.
-		{"80% stocks", SplitStocks(80), Weights{VTI: 24, QQQ: 56, GLD: 20}},
+		{"80% stocks", SplitStocks(80), Ticket{VTI: 24, QQQM: 56, GLDM: 20}},
 		// Pages 4, 10 and 29: 90% stocks is 63% QQQ and 27% VTI.
-		{"WeeklyRatio in December", Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}},
+		{"WeeklyRatio in December", Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}},
 		// Page 7: when stocks are 45%, 31.5% QQQ and 13.5% VTI.
-		{"45% stocks", Weights{VTI: 22.5, QQQ: 22.5, GLD: 50, TLT: 5}, Weights{VTI: 13.5, QQQ: 31.5, GLD: 50, TLT: 5}},
-		{"all gold and defense", Weights{GLD: 95, BOXX: 5}, Weights{GLD: 95, BOXX: 5}},
-		{"all stocks", SplitStocks(100), Weights{VTI: 30, QQQ: 70}},
+		{"45% stocks", Weights{VTI: 22.5, QQQ: 22.5, GLD: 50, TLT: 5}, Ticket{VTI: 13.5, QQQM: 31.5, GLDM: 50, TLT: 5}},
+		{"all gold and defense", Weights{GLD: 95, BOXX: 5}, Ticket{GLDM: 95, BOXX: 5}},
+		{"all stocks", SplitStocks(100), Ticket{VTI: 30, QQQM: 70}},
 	}
 	for _, c := range cases {
 		got := Invest(c.model)
 		if got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
-		if msg := got.CheckInvest(); msg != "" {
+		if msg := got.Check(); msg != "" {
 			t.Errorf("%s: %s", c.name, msg)
 		}
-		if !near(got.Stocks(), c.model.Stocks()) || got.GLD != c.model.GLD || got.TLT != c.model.TLT || got.BOXX != c.model.BOXX {
+		if !near(got.Stocks(), c.model.Stocks()) || got.GLDM != c.model.GLD || got.TLT != c.model.TLT || got.BOXX != c.model.BOXX {
 			t.Errorf("%s: only the split of the stock allocation may change: %+v from %+v", c.name, got, c.model)
 		}
 	}
 	// Page 4: CPIGuided's 75.9038% stock target on $10,000 is $2,277.12
 	// VTI and $5,313.27 QQQ.
 	got := Invest(SplitStocks(75.90383447734932))
-	if !near(math.Round(got.VTI*100)/100, 22.77) || !near(math.Round(got.QQQ*100), 5313) || !near(got.VTI+got.QQQ+got.GLD, 100) {
+	if !near(math.Round(got.VTI*100)/100, 22.77) || !near(math.Round(got.QQQM*100), 5313) || !near(got.Sum(), 100) {
 		t.Errorf("CPIGuided in December: %+v", got)
 	}
 	// A model's own target is the same division at one half.
-	if w := (Weights{VTI: 27, QQQ: 63, GLD: 10}); w.WithQQQ(0.5) != SplitStocks(90) {
-		t.Errorf("WithQQQ(0.5) = %+v", w.WithQQQ(0.5))
+	if w := (Weights{VTI: 27, QQQ: 63, GLD: 10}); w.WithNasdaq(0.5) != SplitStocks(90) {
+		t.Errorf("WithNasdaq(0.5) = %+v", w.WithNasdaq(0.5))
 	}
 	// The calculator reports both.
 	r := CPIGuidedTarget(CPIGuidedInputs{Ratio: 1.0871, Mean: 0.9193, Inflation: 3.737685, Prior: 75.904})
 	if r.Changed || r.Weights != SplitStocks(75.904) || r.Invest != Invest(SplitStocks(75.904)) {
 		t.Errorf("November's reading: %+v", r)
 	}
+}
+
+// The funds traded stand in for the reference funds, and a reference fund
+// already held counts as the same exposure.
+func TestTradingFunds(t *testing.T) {
+	for ref, trade := range map[string]string{"QQQ": "QQQM", "GLD": "GLDM", "VTI": "VTI", "TLT": "TLT", "BOXX": "BOXX", "SPY": "SPY"} {
+		if TradingFund(ref) != trade || ReferenceFund(trade) != ref {
+			t.Errorf("%s and %s: %s, %s", ref, trade, TradingFund(ref), ReferenceFund(trade))
+		}
+		if ReferenceOnly(ref) != (ref != trade) {
+			t.Errorf("ReferenceOnly(%s) = %v", ref, ReferenceOnly(ref))
+		}
+	}
+	tk := Invest(Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5})
+	if tk.Of("QQQM") != 63 || tk.Of("GLDM") != 5 || tk.Of("QQQ") != 0 || tk.Of("GLD") != 0 || tk.Of("SPY") != 0 || tk.Sum() != 100 || tk.Stocks() != 90 {
+		t.Errorf("ticket = %+v", tk)
+	}
+	// On the wire a ticket names the funds traded, and one written with
+	// the reference funds' names is read as the same target.
+	b, _ := json.Marshal(tk)
+	if string(b) != `{"VTI":27,"QQQM":63,"GLDM":5,"TLT":0,"BOXX":5}` {
+		t.Errorf("ticket JSON = %s", b)
+	}
+	var old, cur Ticket
+	if err := json.Unmarshal([]byte(`{"VTI":27,"QQQ":63,"GLD":5,"TLT":0,"BOXX":5}`), &old); err != nil || old != tk {
+		t.Errorf("old names: %+v, %v", old, err)
+	}
+	if err := json.Unmarshal(b, &cur); err != nil || cur != tk {
+		t.Errorf("round trip: %+v, %v", cur, err)
+	}
+
+	// QQQ and GLD bought before the change: no sale and no second
+	// purchase. Each keeps a line of its own, counted toward its trading
+	// fund, which needs none.
+	held := map[string]dec.D{"VTI": n("2700"), "QQQ": n("6300"), "GLD": n("500"), "BOXX": n("500")}
+	p := Rebalance(held, 0, tk, 0)
+	if len(p.Orders) != 4 || p.Buys != 0 || p.Sells != 0 || p.CashAfter != 0 {
+		t.Fatalf("plan = %+v", p)
+	}
+	line := func(p Plan, sym string) Order {
+		for _, o := range p.Orders {
+			if o.Symbol == sym {
+				return o
+			}
+		}
+		return Order{Symbol: "none"}
+	}
+	if q, g := line(p, "QQQ"), line(p, "GLD"); q.Delta != 0 || q.CountsAs != "QQQM" || q.Weight != 63 || g.CountsAs != "GLDM" || g.Target != n("500") {
+		t.Errorf("QQQ = %+v, GLD = %+v", q, g)
+	}
+	if line(p, "QQQM").Symbol != "none" {
+		t.Errorf("QQQM has a line with nothing to do: %+v", line(p, "QQQM"))
+	}
+
+	// Held under both tickers: one exposure, topped up in QQQM. The two
+	// lines' targets and weights add up to the exposure's.
+	held = map[string]dec.D{"VTI": n("2700"), "QQQ": n("3000"), "QQQM": n("3000"), "GLDM": n("500"), "BOXX": n("500")}
+	p = Rebalance(held, n("300"), tk, 0)
+	q, m := line(p, "QQQ"), line(p, "QQQM")
+	if q.Delta != 0 || q.Target != n("3000") || m.Current != n("3000") || m.Delta != n("300") || m.Includes != "QQQ" {
+		t.Errorf("QQQ = %+v, QQQM = %+v", q, m)
+	}
+	if q.Target+m.Target != n("6300") || math.Abs(q.Weight+m.Weight-63) > 1e-9 {
+		t.Errorf("the two lines make %v at %v%%", q.Target+m.Target, q.Weight+m.Weight)
+	}
+	if i, j := indexOf(p, "QQQ"), indexOf(p, "QQQM"); j != i+1 {
+		t.Errorf("QQQ at %d, QQQM at %d", i, j)
+	}
+
+	// The exposure must shrink: the reference fund is sold first, and the
+	// trading fund only for what is left.
+	half := Ticket{VTI: 15, QQQM: 35, GLDM: 50}
+	p = Rebalance(held, 0, half, 0) // 9,700 in all: 3,395 of Nasdaq-100 against 6,000 held
+	q, m = line(p, "QQQ"), line(p, "QQQM")
+	if q.Delta != n("-2605") || m.Delta != 0 || m.Target != n("3000") || q.Target != n("395") {
+		t.Errorf("QQQ = %+v, QQQM = %+v", q, m)
+	}
+	out := Ticket{VTI: 100}
+	p = Rebalance(held, 0, out, 0)
+	if q, m = line(p, "QQQ"), line(p, "QQQM"); q.Delta != n("-3000") || m.Delta != n("-3000") || q.Weight != 0 || m.Weight != 0 {
+		t.Errorf("selling out: QQQ = %+v, QQQM = %+v", q, m)
+	}
+	var sum dec.D
+	for _, o := range p.Orders {
+		sum += o.Delta
+		if o.Symbol == "GLD" {
+			t.Errorf("GLD is not held and has a line: %+v", o)
+		}
+	}
+	if sum != 0 || p.Buys != p.Sells {
+		t.Errorf("orders do not net to zero: %v, buys %v sells %v", sum, p.Buys, p.Sells)
+	}
+}
+
+func indexOf(p Plan, sym string) int {
+	for i, o := range p.Orders {
+		if o.Symbol == sym {
+			return i
+		}
+	}
+	return -1
 }

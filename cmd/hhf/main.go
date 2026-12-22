@@ -255,6 +255,7 @@ func serve(ctx context.Context, o options, stdout io.Writer) error {
 		Store:        st,
 		Static:       web.FS(),
 		Guide:        docs.Guide,
+		Review:       docs.Review,
 		Auth:         keeper,
 		LoopbackOnly: o.Loopback(),
 		Hosts:        o.Names,

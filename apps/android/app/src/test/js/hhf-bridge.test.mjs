@@ -51,9 +51,9 @@ test('saveFile sends the file as one save message', () => {
 
 test('openFile sends the file as one open message', () => {
   const { window, messages } = page()
-  window.HHFAndroid.openFile('HHF2026-QQQ70-VTI30-Investor-Guide.pdf', 'application/pdf', 'JVBERi0=')
+  window.HHFAndroid.openFile('HHF2026-QQQM70-VTI30-Investor-Guide.pdf', 'application/pdf', 'JVBERi0=')
   assert.deepEqual(messages(), [
-    { t: 'open', name: 'HHF2026-QQQ70-VTI30-Investor-Guide.pdf', mime: 'application/pdf', data: 'JVBERi0=' },
+    { t: 'open', name: 'HHF2026-QQQM70-VTI30-Investor-Guide.pdf', mime: 'application/pdf', data: 'JVBERi0=' },
   ])
 })
 

@@ -65,13 +65,14 @@ type Model struct {
 }
 
 // DefaultOptions are the comparisons the guide asks for besides the models
-// (pages 13 and 24): the three funds and the two fixed mixes in its table.
+// (pages 4, 13 and 24): the three funds as they are traded, and the two
+// fixed mixes in its table.
 func DefaultOptions() Options {
 	return Options{
-		Funds: []string{"VTI", "QQQ", "GLD"},
+		Funds: []string{"VTI", "QQQM", "GLDM"},
 		Mixes: []Mix{
-			{Key: "mix-50-50", Label: "50% VTI / 50% QQQ", Weights: map[string]float64{"VTI": 0.5, "QQQ": 0.5}},
-			{Key: "mix-38-38-24", Label: "38% VTI / 38% QQQ / 24% GLD", Weights: map[string]float64{"VTI": 0.38, "QQQ": 0.38, "GLD": 0.24}},
+			{Key: "mix-50-50", Label: "50% VTI / 50% QQQM", Weights: map[string]float64{"VTI": 0.5, "QQQM": 0.5}},
+			{Key: "mix-38-38-24", Label: "38% VTI / 38% QQQM / 24% GLDM", Weights: map[string]float64{"VTI": 0.38, "QQQM": 0.38, "GLDM": 0.24}},
 		},
 	}
 }

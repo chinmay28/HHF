@@ -8,15 +8,16 @@ import (
 	"github.com/chinmay28/HHF/internal/prices"
 )
 
-// The guide publishes what $10,000 of GLD became over the backtest but not
+// The guide publishes what $10,000 of gold became over the backtest (its
+// GLDM* row, which is GLD: the reference fund) but not
 // the months between. GLD pays no distributions, so its month-end closes
 // are the whole story, and they can be read from any price history.
 
 // GoldKey and GoldLabel name the line Gold builds.
 const (
 	GoldKey   = "gld"
-	GoldLabel = "GLD buy and hold"
-	// GoldSymbol is the fund, and GoldFrom the first day of history Gold
+	GoldLabel = "GLDM* buy and hold"
+	// GoldSymbol is the reference fund the line is drawn from, and GoldFrom the first day of history Gold
 	// needs: far enough before the backtest's base, the last close of
 	// 2004, to be sure of catching it.
 	GoldSymbol = "GLD"
