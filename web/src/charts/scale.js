@@ -99,3 +99,20 @@ export function labelsFit(ys, gap = 15) {
   const sorted = [...ys].sort((a, b) => a - b)
   return sorted.every((y, i) => i === 0 || y - sorted[i - 1] >= gap)
 }
+
+// arcPath is the SVG path of a ring segment centered on (cx, cy) between
+// two radii, from fraction a to fraction b of a full turn, clockwise from
+// twelve o'clock. A whole ring (b - a >= 1) is drawn as two halves, since
+// an arc cannot end where it starts.
+export function arcPath(cx, cy, outer, inner, a, b) {
+  const pt = (radius, f) => {
+    const t = 2 * Math.PI * f
+    return `${(cx + radius * Math.sin(t)).toFixed(2)} ${(cy - radius * Math.cos(t)).toFixed(2)}`
+  }
+  if (b - a >= 1 - 1e-9) {
+    const half = (radius, sweep) => `A ${radius} ${radius} 0 1 ${sweep} ${pt(radius, 0.5)} A ${radius} ${radius} 0 1 ${sweep} ${pt(radius, 0)}`
+    return `M ${pt(outer, 0)} ${half(outer, 1)} Z M ${pt(inner, 0)} ${half(inner, 0)} Z`
+  }
+  const large = b - a > 0.5 ? 1 : 0
+  return `M ${pt(outer, a)} A ${outer} ${outer} 0 ${large} 1 ${pt(outer, b)} L ${pt(inner, b)} A ${inner} ${inner} 0 ${large} 0 ${pt(inner, a)} Z`
+}

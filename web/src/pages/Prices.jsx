@@ -26,7 +26,8 @@ export default function Prices() {
     const failed = r.results.filter((x) => x.error)
     const changed = r.results.reduce((a, x) => a + (x.changed || 0), 0)
     if (failed.length === r.results.length) throw new Error(`No prices could be fetched: ${failed[0].error}`)
-    return `Fetched ${date(r.from)} to ${date(r.to)}: ${changed} price${changed === 1 ? '' : 's'} new or changed.`
+    const from = [...new Set(r.results.filter((x) => !x.error && x.source).map((x) => x.source))]
+    return `Fetched ${date(r.from)} to ${date(r.to)}${from.length ? ` from ${from.join(' and ')}` : ''}: ${changed} price${changed === 1 ? '' : 's'} new or changed.`
       + (failed.length ? ` Could not fetch ${failed.map((x) => x.symbol).join(', ')}.` : '')
   })
   const importLog = (text) => act.run(async () => {

@@ -82,7 +82,7 @@ export default function Settings() {
           <dl className="facts">
             <dt>Server</dt><dd>hhf {session.version}</dd>
             {android && android.appVersion && <><dt>Android app</dt><dd>{android.appVersion()}</dd></>}
-            <dt>Price fetching</dt><dd>{session.canFetch ? 'On' : 'Off on this server'}</dd>
+            <dt>Price fetching</dt><dd>{session.canFetch ? ((session.priceSources || []).join(', then ') || 'On') : 'Off on this server'}</dd>
           </dl>
           <div className="row">
             {session.hasGuide && <button type="button" className="plain" onClick={() => other.run(openGuide, { quiet: true })}>Open the investor guide (PDF)</button>}

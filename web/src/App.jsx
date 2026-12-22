@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, bridge, setUnauthorizedHandler } from './api.js'
+import { api, bridge, openGuide, setUnauthorizedHandler } from './api.js'
 import { AppContext } from './hooks.js'
 import { today } from './format.js'
 import Dashboard from './pages/Dashboard.jsx'
@@ -92,6 +92,9 @@ export default function App() {
               onChange={(e) => e.target.value && setAsOf(e.target.value)}
             />
             {asOf !== now && <button type="button" onClick={() => setAsOf(now)}>Today</button>}
+            {session.hasGuide && (
+              <button type="button" className="guide-link" title="Open the HHF2026 investor guide (PDF)" onClick={() => openGuide().catch((err) => window.alert(err.message))}>Guide</button>
+            )}
             <a href="#/settings" aria-label="Settings" aria-current={current.id === 'settings' ? 'page' : undefined} className="gear">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3.2" />

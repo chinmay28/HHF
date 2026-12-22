@@ -75,7 +75,8 @@ Open <http://127.0.0.1:8127>, then:
    in the app is worked out from these.
 2. **Prices → Fetch latest prices.** This brings in closes for VTI, QQQ, GLD,
    TLT and BOXX, which value your account and move the two paper models on
-   from the guide's snapshot. If the fetch is refused, use **Enter a session**
+   from the guide's snapshot. They come from your Tickers server if one is
+   running on the same machine, and otherwise from Yahoo. If the fetch is refused, use **Enter a session**
    or **Import observation log** on the same page.
 3. **Trades → Add a transaction.** Start with a deposit, then the purchases
    you made with it (or **Import CSV**). Sales, dividends and the rest go in
@@ -116,7 +117,7 @@ Your record is one file, `hhf.json`; **Settings → Backup** downloads a copy.
 
 | Page | |
 |---|---|
-| **Home** | Value, total and unrealized gain, realized gain and income this year, time-weighted and money-weighted return, deepest fall. Holdings against the selected model's target. Alerts for what the strategy needs you to do or enter next. |
+| **Home** | Value, total and unrealized gain, realized gain and income this year, time-weighted and money-weighted return, deepest fall. Two rings — what you hold now and the selected model's target — with each fund's share against its target. Alerts for what the strategy needs you to do or enter next. |
 | **Trades** | Buys, sells, dividends (with a reinvested purchase in one step), interest, deposits, withdrawals, fees and splits. A sale can preview its tax under each lot method before you record it. CSV import and export. Open lots. |
 | **Compare** | Your return against paper portfolios begun on your first day — HHF2026, the original equal-weight HHF2026, and each model alone — each fund bought and held, and fixed mixes, with what your own deposits would be worth in each fund. Drawdown. The guide's simulated history, 2005–2026. |
 | **Tax** | The year netted the way Schedule D does it: short-term, long-term and gold (collectibles, 28%), the $3,000 loss limit, carryovers, wash sales, net investment income tax and state tax. Each lot's tax if sold today against waiting for long-term treatment. A sale simulator. Losses worth harvesting. How much extra short-term gain the stock mix's historical lead can absorb. |
@@ -145,11 +146,13 @@ hhf serve [flags]
   --port N              port to listen on (default 8127; 0 picks a free one)
   --data FILE           the data file
   --password-file FILE  fix the password to the one in FILE
-  --no-fetch            do not fetch prices from the internet
+  --tickers URL         a Tickers server to read prices from first
+                        (default http://127.0.0.1:8797; "off" for none)
+  --no-fetch            do not fetch prices at all
 ```
 
 Each flag has an environment variable: `HHF_HOST`, `HHF_PORT`, `HHF_DATA`,
-`HHF_PASSWORD_FILE`, `HHF_NO_FETCH`.
+`HHF_PASSWORD_FILE`, `HHF_TICKERS`, `HHF_NO_FETCH`.
 
 **On your own computer only**, the server listens on the loopback address,
 answers only requests addressed to it by a loopback name, and refuses changes
@@ -204,7 +207,7 @@ mix, deposits and withdrawals never enter that comparison.
 
 The full description is the investor guide, included as
 [docs/HHF2026-QQQ70-VTI30-Investor-Guide.pdf](docs/HHF2026-QQQ70-VTI30-Investor-Guide.pdf)
-and opened from the Strategy page. Two companion documents are in `docs/` as
+and opened with the **Guide** button at the top of every page. Two companion documents are in `docs/` as
 supplied: the agent manual and the single-file tracker.
 
 **Names and editions.** The guide and this app say CPIGuided and WeeklyRatio.
@@ -250,12 +253,23 @@ never guess.
   `date, kind, symbol, shares, price, amount, fee, method, qualified, note`
   (`kind` is buy, sell, dividend, interest, deposit, withdrawal, fee or
   split; `type`, `ticker`, `quantity` and similar headings are understood).
-- **Prices**: "Fetch latest prices" asks Yahoo Finance's public chart
-  endpoint for the five funds and any extra comparison funds. It is an
-  unofficial source that can change or refuse without notice; when it does,
-  enter the session by hand or import a CSV (`date, close` and optionally
-  `symbol, open, dividend`). Start the server with `--no-fetch` to never
-  call out.
+- **Prices**: "Fetch latest prices" asks two sources in turn, for the five
+  funds and any extra comparison funds, and says which one answered:
+  1. A [Tickers](https://github.com/chinmay28/tickers) server, if one is
+     running — by default on the same machine at port 8797; `--tickers URL`
+     or `HHF_TICKERS` names another, and `off` skips it. Daily opens and
+     closes come from its archive (`GET /api/archive/symbols/{symbol}/bars`),
+     and distributions from its read-only SQL tool (`query_sql` at `/mcp`,
+     over the archive's `dividends` table). A fund is taken from Tickers only
+     if both answer and it has something for the dates asked.
+  2. Yahoo Finance's public chart endpoint, for anything Tickers is not
+     there for or does not have. It is an unofficial source that can change
+     or refuse without notice.
+
+  When neither answers, enter the session by hand or import a CSV (`date,
+  close` and optionally `symbol, open, dividend`). Start the server with
+  `--no-fetch` to never call out. Whatever the source, verify the closes and
+  distributions that decide a trade against the fund's own page.
 - **The tracker's observation log** (`date, VTI_close, … , CPI_year_ago`)
   imports and exports unchanged, so the app and the tracker can be kept in
   step.
@@ -283,7 +297,8 @@ internal/dec        fixed-point decimals for money and shares
 internal/market     the NYSE calendar, by rule: sessions, week and month closes
 internal/ledger     transactions → cash, tax lots, realized sales, wash sales
 internal/tax        a year's tax, lot planning, sale simulation, switching budget
-internal/prices     the price book, CSV, the fetcher
+internal/prices     the price book, CSV, the sources prices are fetched from
+internal/auth       the optional password
 internal/strategy   the two models' rules, the rule calendar, rebalancing
 internal/paper      the paper models: snapshot, session-by-session replay,
                     the tracker's CSV, the guide's simulated history

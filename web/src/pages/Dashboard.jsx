@@ -2,7 +2,8 @@ import { useApp, useLoad } from '../hooks.js'
 import { Load, Notice, PageHead, Tile, Gain, toneOf, Key } from '../ui/bits.jsx'
 import LineChart from '../charts/LineChart.jsx'
 import { pageHref } from '../App.jsx'
-import { FUNDS } from '../series.js'
+import Donut from '../charts/Donut.jsx'
+import { FUNDS, sliceStyle } from '../series.js'
 import { money, money0, moneyCompact, signedMoney, signedPct, pct, points, num, date, shortDate, dayNumber, weights, fixed, humanDates } from '../format.js'
 
 export default function Dashboard() {
@@ -95,7 +96,8 @@ function ValueChart({ points: pts }) {
 }
 
 // Holdings sets what is held beside what the active model's target asks
-// for: one bar per fund for the share held, a tick for the target.
+// for: a ring for each, then one bar per fund for the share held, with a
+// tick for the target. A fund has the same color in all three.
 function Holdings({ o }) {
   const target = (o.active && o.active.target) || {}
   const held = Object.fromEntries(o.holdings.filter((h) => h.shares > 0).map((h) => [h.symbol, h]))
@@ -104,28 +106,33 @@ function Holdings({ o }) {
   if (o.cashPct > 0.05) lines.push({ sym: 'Cash', weight: o.cashPct, target: 0 })
   const top = Math.min(100, Math.max(10, ...lines.map((l) => Math.max(l.weight, l.target))) * 1.08)
   const hasTarget = lines.some((l) => l.target > 0)
+  const slices = (field) => lines.map((l) => ({ key: l.sym, label: l.sym, value: l[field], color: sliceStyle(l.sym).color }))
   return (
     <div className="card">
       <h2>Holdings</h2>
       <span className="sub">
         {hasTarget
-          ? <>Share of the account in each fund. The tick marks {o.active.model}’s target: {weights(target)}.</>
+          ? <>Share of the account in each fund, beside {o.active.model}’s target: {weights(target)}. The tick on each bar marks the target.</>
           : 'Share of the account in each fund.'}
       </span>
-      <div className="alloc" role="img" aria-label={lines.map((l) => `${l.sym} ${points(l.weight, 1)} of the account, target ${points(l.target, 1)}`).join('; ')}>
-        {lines.map((l) => (
-          <div className="line" key={l.sym}>
-            <b>{l.sym}</b>
-            <div className="track">
-              <div className="fill" style={{ width: `${(l.weight / top) * 100}%` }} />
-              {hasTarget && <div className="target" style={{ left: `calc(${(l.target / top) * 100}% - 1px)` }} />}
+      <div className="pies">
+        <Donut title="Held now" slices={slices('weight')} />
+        {hasTarget && <Donut title="Target" slices={slices('target')} />}
+        <div className="alloc">
+          {lines.map((l) => (
+            <div className="line" key={l.sym}>
+              <b><span className="swatch" style={{ background: sliceStyle(l.sym).color }} />{l.sym}</b>
+              <div className="track">
+                <div className="fill" style={{ width: `${(l.weight / top) * 100}%`, background: sliceStyle(l.sym).color }} />
+                {hasTarget && <div className="target" style={{ left: `calc(${(l.target / top) * 100}% - 1px)` }} />}
+              </div>
+              <div className="vals">
+                <b>{points(l.weight, 1)}</b>
+                {hasTarget && <> · target {points(l.target, 1)} · {l.weight - l.target >= 0.05 ? '+' : ''}{fixed(l.weight - l.target, 1)} pts</>}
+              </div>
             </div>
-            <div className="vals">
-              <b>{points(l.weight, 1)}</b>
-              {hasTarget && <> · target {points(l.target, 1)} · {l.weight - l.target >= 0.05 ? '+' : ''}{fixed(l.weight - l.target, 1)} pts</>}
-            </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
       <div className="scroll" style={{ marginTop: 14 }}>
         <table>
