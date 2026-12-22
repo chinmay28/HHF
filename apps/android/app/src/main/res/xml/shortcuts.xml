@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A long press on the app's icon reaches the settings whatever the page
+     shows, or fails to show. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_settings"
+        android:shortcutId="settings"
+        android:shortcutLongLabel="@string/settings_title"
+        android:shortcutShortLabel="@string/settings_short">
+        <intent
+            android:action="com.hhf.portfolio.SETTINGS"
+            android:targetClass="com.hhf.portfolio.SettingsActivity"
+            android:targetPackage="com.hhf.portfolio" />
+    </shortcut>
+</shortcuts>

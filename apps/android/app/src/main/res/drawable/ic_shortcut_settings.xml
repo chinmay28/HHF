@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher shortcut's icon: three sliders, teal on the launcher's own plate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF0B323A"
+        android:pathData="M3,6h9v2h-9z M16,6h5v2h-5z M3,11h3v2h-3z M10,11h11v2h-11z M3,16h10v2h-10z M17,16h4v2h-4z" />
+    <path
+        android:fillColor="#FF0B323A"
+        android:pathData="M12,4h4v6h-4z M6,9h4v6h-4z M13,14h4v6h-4z" />
+</vector>

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HHF Portfolio</string>
+    <string name="settings_title">App settings</string>
+    <string name="settings_short">Settings</string>
+
+    <!-- Main screen -->
+    <string name="starting_server">Starting the tracker on this phone…</string>
+    <string name="restarting_server">The tracker stopped. Starting it again…</string>
+    <string name="server_failed">The tracker on this phone would not start.</string>
+    <string name="server_unavailable">This build of the app, or this phone\'s processor, has no tracker in it. Connect to a server instead.</string>
+    <string name="connecting">Opening %1$s…</string>
+    <string name="cannot_reach">Cannot reach %1$s</string>
+    <string name="bad_certificate">%1$s has a certificate this phone does not trust.</string>
+    <string name="retry">Retry</string>
+    <string name="open_settings">App settings</string>
+    <string name="no_app_for_link">No app on this phone opens that link.</string>
+
+    <!-- Files -->
+    <string name="saved_to_downloads">Saved %1$s to Downloads</string>
+    <string name="saved_title">Saved to Downloads</string>
+    <string name="save_failed">Could not save %1$s: %2$s</string>
+    <string name="open_failed">Could not open %1$s: %2$s</string>
+    <string name="no_app_for_file">No app on this phone opens %1$s. It was saved to Downloads instead.</string>
+    <string name="cannot_save_here">That file cannot be saved from here.</string>
+    <string name="downloading">Downloading %1$s</string>
+    <string name="open_file">Open</string>
+
+    <!-- Notifications -->
+    <string name="channel_server">Tracker on this phone</string>
+    <string name="channel_files">Saved files</string>
+    <string name="notify_server_running">HHF Portfolio is running on this phone</string>
+    <string name="notify_server_local">Only this phone can reach it. It stops when you leave the app.</string>
+
+    <!-- Settings -->
+    <string name="settings_mode_heading">Where the tracker runs</string>
+    <string name="mode_phone_title">On this phone</string>
+    <string name="mode_phone_body">The tracker and your record live on this phone and work without a network. Prices are fetched when there is one.</string>
+    <string name="mode_remote_title">Connect to a server</string>
+    <string name="mode_remote_body">The tracker runs on another machine, started there with “hhf serve”. This phone opens it, as a browser would, and that server keeps the record.</string>
+    <string name="address_hint">Server address</string>
+    <string name="address_help">For example https://hhf.example.com, or 192.168.1.20 on your own network.</string>
+    <string name="save">Save</string>
+    <string name="checking">Checking %1$s…</string>
+    <string name="not_an_hhf_server">No HHF server answered at %1$s. Check the address, and that “hhf serve” is running there.</string>
+
+    <string name="settings_phone_heading">The tracker on this phone</string>
+    <string name="restart_server">Restart the tracker</string>
+    <string name="data_heading">Where your record is kept</string>
+    <string name="data_on_phone">In this app\'s private storage, which no other app can read:\n%1$s\n\nUninstalling the app, or clearing its storage, deletes it. To keep a copy, use Settings › Backup inside the tracker; the file is saved to Downloads.</string>
+    <string name="data_on_server">On the server at %1$s. Nothing of it is kept on this phone.</string>
+    <string name="about_heading">About</string>
+    <string name="version_line">HHF Portfolio %1$s</string>
+
+    <string name="status_stopped">Not running</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_running">Running version %1$s at %2$s</string>
+    <string name="status_restarting">Stopped unexpectedly (status %1$d); starting again</string>
+    <string name="status_failed">Would not start (status %1$d)</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- On a dark surface the gold is what reads, so the two swap places. -->
+    <style name="Theme.HHF" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hhf_gold</item>
+        <item name="colorOnPrimary">@color/hhf_teal</item>
+        <item name="colorSecondary">@color/hhf_gold</item>
+        <item name="android:windowBackground">@color/hhf_teal</item>
+    </style>
+</resources>

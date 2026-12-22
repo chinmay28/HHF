@@ -1,0 +1,85 @@
+name: Android app
+
+# Builds the phone app and runs its tests whenever it changes, or anything it
+# packages does: the APK carries the hhf server itself, built from cmd/ and
+# internal/ with the web client embedded, so a change to the server is a
+# change to the app.
+
+on:
+  pull_request:
+    paths:
+      - "apps/android/**"
+      - "cmd/**"
+      - "internal/**"
+      - "docs/**"
+      - "go.mod"
+      - ".github/workflows/android.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/android/**"
+      - "cmd/**"
+      - "internal/**"
+      - "docs/**"
+      - "go.mod"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test the APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The Go side the app depends on: the DNS servers the app hands the
+      # server on a phone, and the command line it starts it with.
+      - name: Server-side contract tests
+        working-directory: .
+        run: go test -count=1 ./internal/hostenv/ ./cmd/hhf/
+
+      # Everything the app decides, as plain JVM tests.
+      - name: Unit tests
+        run: ./gradlew --no-daemon :core:test
+
+      # The page's side of the bridge between the web client and the app.
+      - name: Bridge script test
+        run: node --test app/src/test/js/hhf-bridge.test.mjs
+
+      # The runner image ships the Android SDK; ANDROID_HOME points at it.
+      - name: Lint
+        run: ./gradlew --no-daemon :app:lintDebug
+
+      - name: Build
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      # An APK without the server builds fine and then cannot run on the
+      # phone alone, so its absence fails the build.
+      - name: Check the server is in the APK
+        run: |
+          apk=$(ls app/build/outputs/apk/release/*.apk)
+          unzip -l "$apk" | grep -q "lib/arm64-v8a/libhhf.so" || { echo "no libhhf.so for arm64-v8a in $apk" >&2; exit 1; }
+          echo "libhhf.so present for arm64-v8a"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hhf-portfolio-apk
+          path: apps/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

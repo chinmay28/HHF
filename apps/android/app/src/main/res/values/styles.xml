@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="TextAppearance.HHF.Heading" parent="TextAppearance.Material3.TitleSmall">
+        <item name="android:textColor">?attr/colorPrimary</item>
+    </style>
+
+    <style name="TextAppearance.HHF.Body" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textColor">?android:attr/textColorSecondary</item>
+    </style>
+
+    <!-- Buttons on the teal starting screen, which is teal in light and dark
+         alike, so they do not take their colours from the theme. -->
+    <style name="Widget.HHF.Button.OnTeal" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/hhf_gold</item>
+        <item name="android:textColor">@color/hhf_teal</item>
+    </style>
+
+    <style name="Widget.HHF.Button.OnTeal.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="strokeColor">@color/hhf_gold</item>
+        <item name="android:textColor">@color/hhf_gold</item>
+    </style>
+</resources>

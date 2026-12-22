@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The two colours of the mark: deep teal, and the warm gold drawn on it. -->
+    <color name="hhf_teal">#FF0B323A</color>
+    <color name="hhf_gold">#FFF6D298</color>
+
+    <!-- Text on the teal: the starting screen, and the bars. -->
+    <color name="hhf_on_teal">#FFEAF2F3</color>
+    <color name="hhf_on_teal_muted">#FFA9C2C6</color>
+
+    <color name="ic_launcher_background">#FF0B323A</color>
+</resources>

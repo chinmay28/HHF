@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http is allowed here, and narrowed in code.
+
+     The tracker on the phone is plain http on 127.0.0.1, and one on a home
+     network is plain http on a private address; neither can get a
+     certificate. This file can only allow cleartext by host name, not by
+     address range, so it cannot say "private addresses only". The rule is
+     made where it can be: core/ServerAddress accepts an http:// server only
+     on loopback or a private network and insists on https:// everywhere
+     else, and the web view opens nothing but the origin that passed it
+     (core/NavigationPolicy).
+
+     Only the system's certificate authorities are trusted. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
