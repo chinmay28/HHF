@@ -4,8 +4,7 @@ import { useApp, useLoad, useAction } from '../hooks.js'
 import { Load, PageHead, Notice, Status, Field, Gain, Key, Tile } from '../ui/bits.jsx'
 import LineChart from '../charts/LineChart.jsx'
 import GapBars from '../charts/GapBars.jsx'
-import { FUNDS } from '../series.js'
-import { money, signedMoney, pct, signedPct, points, num, fixed, date, shortDate, monthName, dayNumber, weights, parseNumber } from '../format.js'
+import { money, points, num, fixed, date, shortDate, monthName, dayNumber, weights, parseNumber } from '../format.js'
 
 const WHY = {
   week: 'the week’s last close',

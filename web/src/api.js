@@ -64,10 +64,12 @@ function nameFrom(res, fallback) {
 // download fetches a file from the API and saves it: through the Android
 // shell where there is one (a WebView cannot save a download itself),
 // otherwise the browser's own way.
-export async function download(path, fallbackName) {
+export async function download(path, fallbackName, name) {
   const res = await request('GET', path)
   if (!res.ok) throw new ApiError(res.status, `The download failed (${res.status}).`)
-  const name = nameFrom(res, fallbackName)
+  // A name from the caller wins over the server's: the server on a phone
+  // only knows the date in UTC.
+  name = name || nameFrom(res, fallbackName)
   const type = (res.headers.get('Content-Type') || 'application/octet-stream').split(';')[0]
   const buf = await res.arrayBuffer()
   const b = bridge()
