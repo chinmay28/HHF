@@ -45,3 +45,42 @@ jobs:
         run: node --test
       - name: Build
         run: npm run build
+
+  # The Linux installer, for real: a systemd service on the runner.
+  installer:
+    name: Installer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Shellcheck
+        run: shellcheck scripts/quickstart.sh
+      - name: Install
+        run: |
+          sudo env "PATH=$PATH" ./scripts/quickstart.sh
+          curl -fsS http://127.0.0.1:8127/api/health
+          systemctl is-active hhf
+      - name: Record a deposit
+        run: |
+          curl -fsS -X POST http://127.0.0.1:8127/api/txns \
+            -d '{"txns":[{"date":"2027-01-04","kind":"deposit","amount":5000}]}'
+      - name: Upgrade in place keeps the record and copies it aside
+        run: |
+          sudo env "PATH=$PATH" ./scripts/quickstart.sh
+          curl -fsS http://127.0.0.1:8127/api/txns | grep -q '"cash":5000'
+          sudo sh -c 'ls /var/lib/hhf/backups/hhf-*.json'
+      - name: On the network it asks for a password
+        run: |
+          sudo env "PATH=$PATH" HOST=0.0.0.0 ./scripts/quickstart.sh
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8127/api/txns)" = 401
+          sudo test -s /var/lib/hhf/password
+      - name: Uninstall removes the service and keeps the record
+        run: |
+          sudo ./scripts/quickstart.sh --uninstall
+          ! systemctl is-active hhf
+          test ! -e /opt/hhf
+          test ! -e /etc/systemd/system/hhf.service
+          sudo test -f /var/lib/hhf/hhf.json
+          sudo ./scripts/quickstart.sh --uninstall

@@ -14,14 +14,51 @@ Your record lives in one JSON file on your own machine.
 
 ## Quickstart
 
-You need [Go](https://go.dev/dl/) 1.25 or later. Nothing else: the web app is
-already built and embedded.
+**Linux, as a service.** One command builds the tracker and installs it as a
+systemd service at <http://127.0.0.1:8127>:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chinmay28/HHF/main/scripts/quickstart.sh | sudo bash
+```
+
+Run it again to upgrade: your record is copied aside first, and the previous
+version is put back if the new one does not start. To uninstall, the same
+command with a flag — it removes the service and the program and **keeps your
+record**, printing the command that deletes that too:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chinmay28/HHF/main/scripts/quickstart.sh | sudo bash -s -- --uninstall
+```
+
+It needs systemd, and installs git, curl and a private copy of Go only where
+they are missing. By default the tracker answers on that machine only and
+needs no password. To use it from your phone or another computer, add
+`HOST=0.0.0.0` after `sudo`: the installer then makes a password and says
+where it is ([Run it](#run-it) explains what to put in front). The settings
+are listed at the top of [scripts/quickstart.sh](scripts/quickstart.sh).
+
+**Anywhere Go runs** (macOS, Windows, Linux without systemd). With
+[Go](https://go.dev/dl/) 1.25 or later:
+
+```bash
+go install github.com/chinmay28/HHF/cmd/hhf@main    # install, or upgrade
+hhf serve                                           # run it; Ctrl-C stops it
+rm "$(go env GOPATH)/bin/hhf"                       # uninstall
+```
+
+The record is `hhf.json` in your user configuration directory
+(`~/.config/hhf/` on Linux, `~/Library/Application Support/hhf/` on macOS,
+`%AppData%\hhf\` on Windows) and stays until you delete it.
+
+**From a clone**, with nothing installed:
 
 ```bash
 git clone https://github.com/chinmay28/HHF.git
 cd HHF
 go run ./cmd/hhf serve
 ```
+
+The web app is already built and embedded in all three.
 
 Open <http://127.0.0.1:8127>, then:
 
