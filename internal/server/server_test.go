@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/chinmay28/HHF/internal/auth"
+	"github.com/chinmay28/HHF/internal/cpi"
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/prices"
 	"github.com/chinmay28/HHF/internal/store"
@@ -467,6 +469,27 @@ func TestPrices(t *testing.T) {
 		t.Errorf("backwards range = %d", status)
 	}
 
+	// An unattended fetch asks only for settled sessions. The test clock
+	// reads noon UTC on Friday, January 8: before that day's open in New
+	// York, so the last final close is Thursday's, which VTI already has
+	// from the fetch above. Nothing is asked.
+	src.got = nil
+	out = c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"],"settled":true}`)
+	if len(src.got) != 0 || out["current"] != true || out["to"] != "2027-01-07" || len(out["results"].([]any)) != 0 {
+		t.Errorf("a settled fetch with nothing to do asked for %v, answered %v", src.got, out)
+	}
+	// A fund without that close is fetched, through Thursday and no later.
+	out = c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI","GLD"],"settled":true}`)
+	if len(src.got) != 2 || !strings.HasSuffix(src.got[0], " 2027-01-07") || out["to"] != "2027-01-07" || out["current"] != nil {
+		t.Errorf("settled fetch asked for %v, answered %v", src.got, out)
+	}
+	// An explicit end before the settled day is honored.
+	src.got = nil
+	c.mustOK("POST", "/api/prices/fetch", `{"symbols":["GLD"],"settled":true,"to":"2027-01-06"}`)
+	if len(src.got) != 1 || !strings.HasSuffix(src.got[0], " 2027-01-06") {
+		t.Errorf("settled fetch with an end = %v", src.got)
+	}
+
 	// A chain of sources says which one answered, and the session lists
 	// them in the order they are asked.
 	local := &namedSource{name: "Tickers at 127.0.0.1:8797", stubSource: stubSource{
@@ -733,5 +756,68 @@ func TestBodyLimit(t *testing.T) {
 	big := strings.Repeat("x", maxBody+1)
 	if status, _ := c.do("POST", "/api/restore", big); status != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized body = %d", status)
+	}
+}
+
+type cpiStub struct {
+	levels cpi.Levels
+	err    error
+	asked  []string
+}
+
+func (c *cpiStub) Name() string { return "the bureau" }
+func (c *cpiStub) Fetch(_ context.Context, first, last int) (cpi.Levels, error) {
+	c.asked = append(c.asked, strconv.Itoa(first)+"-"+strconv.Itoa(last))
+	return c.levels, c.err
+}
+
+// CPI comes along with a price fetch when the latest month that could be
+// out is missing, fills gaps only, and is not asked for again and again.
+func TestFetchBringsCPI(t *testing.T) {
+	src := &stubSource{bars: map[string][]prices.Bar{"VTI": {{Date: day.MustParse("2027-01-07"), Close: 365}}}}
+	bureau := &cpiStub{levels: cpi.Levels{"2026-11": 999, "2026-12": 337.5, "2025-12": 324.054}}
+	clock := time.Date(2027, 1, 8, 12, 0, 0, 0, time.UTC)
+	th := &cpi.Throttled{Source: bureau, Every: 6 * time.Hour, Now: func() time.Time { return clock }}
+	c := newClient(t, Config{Fetcher: src, CPI: th, Now: func() time.Time { return clock }})
+
+	// December's level could be out and is not on file: it is asked for.
+	out := c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"],"settled":true}`)
+	got := out["cpi"].(map[string]any)
+	if got["changed"].(float64) != 1 || got["source"] != "the bureau" || got["error"] != nil || len(bureau.asked) != 1 || bureau.asked[0] != "2025-2027" {
+		t.Fatalf("cpi = %v, asked %v", got, bureau.asked)
+	}
+	levels := c.mustOK("GET", "/api/prices", "")["cpi"].(map[string]any)
+	// The new month is in; a month already on file is left as it was.
+	if levels["2026-12"].(float64) != 337.5 || levels["2026-11"].(float64) != 336.04 {
+		t.Errorf("levels = %v", levels)
+	}
+	// With December on file nothing more is asked, by timer or by hand.
+	c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"],"settled":true}`)
+	if out := c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"]}`); out["cpi"] != nil || len(bureau.asked) != 1 {
+		t.Errorf("asked again: %v, %v", out["cpi"], bureau.asked)
+	}
+
+	// Before the release there is nothing new. The timer then asks once
+	// per interval, and a fetch by hand asks regardless.
+	clock = time.Date(2027, 2, 3, 12, 0, 0, 0, time.UTC)
+	if out := c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"],"settled":true}`); out["cpi"].(map[string]any)["changed"].(float64) != 0 || len(bureau.asked) != 2 {
+		t.Errorf("before the release: %v, %v", out["cpi"], bureau.asked)
+	}
+	clock = clock.Add(30 * time.Minute)
+	if out := c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"],"settled":true}`); out["cpi"] != nil || len(bureau.asked) != 2 {
+		t.Errorf("half an hour later: %v, %v", out["cpi"], bureau.asked)
+	}
+	bureau.err = errors.New("daily threshold reached")
+	if out := c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"]}`); out["cpi"].(map[string]any)["error"] != "daily threshold reached" || len(bureau.asked) != 3 {
+		t.Errorf("by hand: %v, %v", out["cpi"], bureau.asked)
+	}
+	// A CPI failure does not cost the prices.
+	if out := c.mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"],"from":"2027-01-04","to":"2027-01-08"}`); len(out["results"].([]any)) != 1 {
+		t.Errorf("results = %v", out)
+	}
+
+	// With no CPI source the answer carries no cpi at all.
+	if out := newClient(t, Config{Fetcher: src}).mustOK("POST", "/api/prices/fetch", `{"symbols":["VTI"]}`); out["cpi"] != nil {
+		t.Errorf("cpi with no source = %v", out["cpi"])
 	}
 }

@@ -2,6 +2,7 @@ package market
 
 import (
 	"testing"
+	"time"
 
 	"github.com/chinmay28/HHF/internal/day"
 )
@@ -118,5 +119,55 @@ func TestSessions(t *testing.T) {
 	}
 	if got[0] != d("2026-12-21") || got[len(got)-1] != d("2027-01-04") {
 		t.Fatalf("sessions = %v", got)
+	}
+}
+
+func TestSettled(t *testing.T) {
+	ny := func(s string) time.Time {
+		at, err := time.ParseInLocation("2006-01-02 15:04", s, newYork)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	for _, c := range []struct{ now, want string }{
+		{"2026-12-22 09:00", "2026-12-21"}, // before the open
+		{"2026-12-22 12:00", "2026-12-21"}, // mid-session
+		{"2026-12-22 16:00", "2026-12-21"}, // at the bell: not final yet
+		{"2026-12-22 16:19", "2026-12-21"},
+		{"2026-12-22 16:20", "2026-12-22"},
+		{"2026-12-22 23:59", "2026-12-22"},
+		{"2026-12-24 13:10", "2026-12-23"}, // Christmas Eve closes at 1 pm
+		{"2026-12-24 13:20", "2026-12-24"},
+		{"2026-12-25 12:00", "2026-12-24"}, // a holiday
+		{"2026-12-26 12:00", "2026-12-24"}, // a Saturday
+		{"2026-12-28 09:00", "2026-12-24"}, // Monday morning, after a holiday weekend
+		{"2027-01-04 15:59", "2026-12-31"}, // New Year's Day was closed
+	} {
+		if got := Settled(ny(c.now)); got != d(c.want) {
+			t.Errorf("Settled(%s) = %s, want %s", c.now, got, c.want)
+		}
+	}
+	// The answer does not depend on the zone the clock is read in: 4:30 pm
+	// in New York is already tomorrow in Tokyo and still 1:30 pm in Los Angeles.
+	at := ny("2026-12-22 16:30")
+	for _, zone := range []string{"Asia/Tokyo", "America/Los_Angeles", "UTC"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Settled(at.In(loc)); got != d("2026-12-22") {
+			t.Errorf("in %s: %s", zone, got)
+		}
+	}
+	// Daylight time: a July close is 4 pm EDT, 20:00 UTC.
+	if end, ok := CloseTime(d("2027-07-06")); !ok || !end.Equal(time.Date(2027, 7, 6, 20, 0, 0, 0, time.UTC)) {
+		t.Errorf("July close = %v, %v", end, ok)
+	}
+	if end, ok := CloseTime(d("2026-12-24")); !ok || !end.Equal(time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)) {
+		t.Errorf("Christmas Eve close = %v, %v", end, ok)
+	}
+	if _, ok := CloseTime(d("2026-12-25")); ok {
+		t.Error("Christmas has a close")
 	}
 }

@@ -38,9 +38,11 @@ import (
 
 	"github.com/chinmay28/HHF/internal/app"
 	"github.com/chinmay28/HHF/internal/auth"
+	"github.com/chinmay28/HHF/internal/cpi"
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/dec"
 	"github.com/chinmay28/HHF/internal/ledger"
+	"github.com/chinmay28/HHF/internal/market"
 	"github.com/chinmay28/HHF/internal/paper"
 	"github.com/chinmay28/HHF/internal/prices"
 	"github.com/chinmay28/HHF/internal/store"
@@ -65,6 +67,9 @@ type Config struct {
 	Password string
 	// Fetcher fetches prices on request. Nil turns the feature off.
 	Fetcher prices.Source
+	// CPI fetches the monthly consumer price index along with prices. Nil
+	// leaves CPI to be entered by hand.
+	CPI cpi.Source
 	// LoopbackOnly says the listener is bound to a loopback address, so
 	// requests naming any other host are refused.
 	LoopbackOnly bool
@@ -661,6 +666,76 @@ func (s *server) sources() []string {
 	return []string{}
 }
 
+// CPIResult is the outcome of looking for new CPI levels during a fetch.
+type CPIResult struct {
+	// Changed counts the months added.
+	Changed int    `json:"changed"`
+	Source  string `json:"source"`
+	Error   string `json:"error,omitempty"`
+}
+
+// cpiWanted is the latest month whose CPI could be published by now: the
+// month before this one. (It usually appears about the middle of the
+// month; until then asking finds nothing new, which is why the source is
+// throttled.)
+func cpiWanted(now time.Time) string {
+	y, m, _ := day.FromTime(now).Date()
+	return day.Of(y, m-1, 1).String()[:7]
+}
+
+// refreshCPI fills in CPI months the record lacks, if the latest one that
+// could be out is among them. It never replaces a level already on file:
+// those may have been checked by hand. It returns nil when nothing was
+// asked: no source, nothing missing, or (unless byHand) asked recently.
+func (s *server) refreshCPI(ctx context.Context, byHand bool) *CPIResult {
+	if s.cfg.CPI == nil {
+		return nil
+	}
+	now := s.cfg.Now()
+	if _, have := s.doc().CPI[cpiWanted(now)]; have {
+		return nil
+	}
+	if th, ok := s.cfg.CPI.(*cpi.Throttled); ok && byHand {
+		th.Reset()
+	}
+	res := &CPIResult{Source: s.cfg.CPI.Name()}
+	year := now.Year()
+	levels, err := s.cfg.CPI.Fetch(ctx, year-2, year)
+	if errors.Is(err, cpi.ErrTooSoon) {
+		return nil
+	}
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	err = s.cfg.Store.Update(func(d *store.Doc) error {
+		for month, level := range levels {
+			if _, have := d.CPI[month]; have {
+				continue
+			}
+			if err := app.SetCPI(d, month, level); err != nil {
+				return err
+			}
+			res.Changed++
+		}
+		return nil
+	})
+	if err != nil {
+		res.Error = err.Error()
+	}
+	return res
+}
+
+// current reports whether a close is on file for every symbol on a day.
+func current(doc store.Doc, symbols []string, d day.Day) bool {
+	for _, sym := range symbols {
+		if bar, ok := doc.Prices.At(prices.Symbol(sym), d); !ok || bar.Close <= 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Fetcher == nil {
 		fail(w, http.StatusNotImplemented, "price fetching is turned off on this server")
@@ -670,12 +745,20 @@ func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
 		Symbols []string `json:"symbols"`
 		From    day.Day  `json:"from"`
 		To      day.Day  `json:"to"`
+		// Settled asks only for sessions whose close is final, and for
+		// nothing at all if those are already on file. It is how the app
+		// keeps itself up to date unattended: a price taken while a
+		// session is still trading must not be recorded as its close.
+		Settled bool `json:"settled"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
 	if req.To.IsZero() {
 		req.To = day.FromTime(s.cfg.Now())
+	}
+	if settled := market.Settled(s.cfg.Now()); req.Settled && req.To > settled {
+		req.To = settled
 	}
 	doc := s.doc()
 	if req.From.IsZero() {
@@ -701,6 +784,15 @@ func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
 	// change. One symbol failing does not lose the others.
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
+	out := map[string]any{"from": req.From, "to": req.To}
+	if c := s.refreshCPI(ctx, !req.Settled); c != nil {
+		out["cpi"] = c
+	}
+	if req.Settled && current(doc, req.Symbols, req.To) {
+		out["results"], out["from"], out["current"] = []FetchResult{}, req.To, true
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	results := make([]FetchResult, 0, len(req.Symbols))
 	fetched := map[string][]prices.Bar{}
 	for _, sym := range req.Symbols {
@@ -735,7 +827,8 @@ func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": results, "from": req.From, "to": req.To})
+	out["results"] = results
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) tax(w http.ResponseWriter, r *http.Request) {

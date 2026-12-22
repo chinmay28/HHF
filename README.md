@@ -73,7 +73,8 @@ Open <http://127.0.0.1:8127>, then:
 1. **Settings.** Under **Tax rates**, set your own federal and state rates;
    under **Account**, the lots a sale takes at your broker. Every tax figure
    in the app is worked out from these.
-2. **Prices → Fetch latest prices.** This brings in closes for VTI, QQQ, GLD,
+2. **Prices fetch themselves** when the app opens; **Prices → Fetch latest
+   prices** does it on demand. This brings in closes for VTI, QQQ, GLD,
    TLT and BOXX, which value your account and move the two paper models on
    from the guide's snapshot. They come from your Tickers server if one is
    running on the same machine, and otherwise from Yahoo. If the fetch is refused, use **Enter a session**
@@ -253,7 +254,18 @@ never guess.
   `date, kind, symbol, shares, price, amount, fee, method, qualified, note`
   (`kind` is buy, sell, dividend, interest, deposit, withdrawal, fee or
   split; `type`, `ticker`, `quantity` and similar headings are understood).
-- **Prices**: "Fetch latest prices" asks two sources in turn, for the five
+- **Prices and CPI fetch themselves.** When the app opens, and every half
+  hour while it stays open and in view, it brings prices and CPI up to date
+  and says so at the foot of the page. An automatic fetch takes only
+  sessions whose close is final (4 pm in New York, 1 pm on an early close,
+  plus 20 minutes), so a price in passing is never recorded as a close, and
+  it asks nothing when those closes are already on file. **Fetch latest
+  prices** on the Prices page does the same on demand, through today.
+- **CPI** comes from the Bureau of Labor Statistics' public API (series
+  CUUR0000SA0: CPI-U, all items, not seasonally adjusted). It is asked for
+  only while last month's level is missing, a few times a day at most, and
+  it fills gaps without replacing a level already on file.
+- **Prices**: a fetch asks two sources in turn, for the five
   funds and any extra comparison funds, and says which one answered:
   1. A [Tickers](https://github.com/chinmay28/tickers) server, if one is
      running — by default on the same machine at port 8797; `--tickers URL`
@@ -298,6 +310,7 @@ internal/market     the NYSE calendar, by rule: sessions, week and month closes
 internal/ledger     transactions → cash, tax lots, realized sales, wash sales
 internal/tax        a year's tax, lot planning, sale simulation, switching budget
 internal/prices     the price book, CSV, the sources prices are fetched from
+internal/cpi        the monthly CPI, from the Bureau of Labor Statistics
 internal/auth       the optional password
 internal/strategy   the two models' rules, the rule calendar, rebalancing
 internal/paper      the paper models: snapshot, session-by-session replay,
