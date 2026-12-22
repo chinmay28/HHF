@@ -15,13 +15,22 @@ Your record lives in one JSON file on your own machine.
 ## Quickstart
 
 **Linux, as a service.** One command builds the tracker and installs it as a
-systemd service at <http://127.0.0.1:8127>:
+systemd service on port 8127, which you can open from that machine, your
+phone or another computer on your network:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/chinmay28/HHF/main/scripts/quickstart.sh | sudo bash
 ```
 
-Run it again to upgrade: your record is copied aside first, and the previous
+It ends by printing the address, such as `http://192.168.1.20:8127`. Because
+the tracker is on your network it sits behind a password, which the installer
+makes up; read it on that machine with:
+
+```bash
+sudo cat /var/lib/hhf/password
+```
+
+Run the install again to upgrade: your record is copied aside first, and the previous
 version is put back if the new one does not start. To uninstall, the same
 command with a flag — it removes the service and the program and **keeps your
 record**, printing the command that deletes that too:
@@ -31,11 +40,13 @@ curl -fsSL https://raw.githubusercontent.com/chinmay28/HHF/main/scripts/quicksta
 ```
 
 It needs systemd, and installs git, curl and a private copy of Go only where
-they are missing. By default the tracker answers on that machine only and
-needs no password. To use it from your phone or another computer, add
-`HOST=0.0.0.0` after `sudo`: the installer then makes a password and says
-where it is ([Run it](#run-it) explains what to put in front). The settings
-are listed at the top of [scripts/quickstart.sh](scripts/quickstart.sh).
+they are missing. On plain http the password crosses your network in the
+clear: fine on a home network you trust, and [Run it](#run-it) says what to
+put in front before going further. To keep the tracker on that machine only,
+with no password, add `HOST=127.0.0.1` after `sudo` (`… | sudo HOST=127.0.0.1
+bash`); the choice is remembered on later upgrades, so an install already
+made that way needs `HOST=0.0.0.0` once to open it up. The other settings are
+listed at the top of [scripts/quickstart.sh](scripts/quickstart.sh).
 
 **Anywhere Go runs** (macOS, Windows, Linux without systemd). With
 [Go](https://go.dev/dl/) 1.25 or later:
