@@ -98,7 +98,19 @@ export async function openGuide() {
   }
   const res = await request('GET', '/guide.pdf')
   if (!res.ok) throw new ApiError(res.status, 'The guide could not be opened.')
-  b.openFile('HHF2026-QQQ70-VTI30-Investor-Guide.pdf', 'application/pdf', toBase64(await res.arrayBuffer()))
+  b.openFile('HHF2026-QQQM70-VTI30-Investor-Guide.pdf', 'application/pdf', toBase64(await res.arrayBuffer()))
+}
+
+// openReview shows the fund review the same way.
+export async function openReview() {
+  const b = bridge()
+  if (!(b && b.openFile)) {
+    window.open('/fund-review.pdf', '_blank', 'noopener')
+    return
+  }
+  const res = await request('GET', '/fund-review.pdf')
+  if (!res.ok) throw new ApiError(res.status, 'The fund review could not be opened.')
+  b.openFile('HHF2026-2027-Fund-Review.pdf', 'application/pdf', toBase64(await res.arrayBuffer()))
 }
 
 // readFile returns the text of a file chosen in an <input type="file">.

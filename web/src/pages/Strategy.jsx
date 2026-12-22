@@ -3,6 +3,7 @@ import { api, openGuide } from '../api.js'
 import { useApp, useLoad, useAction } from '../hooks.js'
 import { Load, PageHead, Notice, Status, Field, Gain, Key, Tile } from '../ui/bits.jsx'
 import ZoomChart from '../charts/ZoomChart.jsx'
+import { REFERENCE_NOTE } from '../series.js'
 import GapBars from '../charts/GapBars.jsx'
 import { money, points, num, fixed, date, shortDate, monthName, dayNumber, weights, parseNumber } from '../format.js'
 
@@ -20,12 +21,13 @@ export default function Strategy() {
   const guide = useAction()
   return (
     <>
-      <PageHead title="Strategy" sub="HHF2026 runs two rule-based models on paper and holds whichever led over the last twelve months, with 70% of its stocks in QQQ and 30% in VTI.">
+      <PageHead title="Strategy" sub="HHF2026 runs two rule-based models on paper and holds whichever led over the last twelve months, with 70% of its stocks in QQQM and 30% in VTI, and its gold in GLDM.">
         {session.hasGuide && (
           <button type="button" className="plain" disabled={guide.busy} onClick={() => guide.run(openGuide, { quiet: true })}>Open the guide (PDF)</button>
         )}
       </PageHead>
       <Status action={guide} />
+      <Notice>{REFERENCE_NOTE} The models’ gold ratio is VTI ÷ GLD: a GLDM price there, about a fifth of GLD’s, would switch every gold step on.</Notice>
       <Load state={state}>
         {(s) => (
           <>
@@ -115,7 +117,7 @@ function Now({ s }) {
         <div>
           <h2>The two models on paper</h2>
           <span className="sub">
-            The two accounts the selection is made from, carried on from the guide’s snapshot. They hold VTI and QQQ equally and pay 0.10% on every dollar traded.
+            The two accounts the selection is made from, carried on from the guide’s snapshot. They hold VTI and QQQ (the reference fund) equally and pay 0.10% on every dollar traded.
           </span>
         </div>
         <div className="scroll">
@@ -337,7 +339,7 @@ function Rebalance({ s, asOf }) {
               <tbody>
                 {plan.lines.map((l) => (
                   <tr key={l.symbol}>
-                    <td><b>{l.symbol}</b>{l.wash && <> <span className="badge bad">wash risk</span></>}</td>
+                    <td><b>{l.symbol}</b>{l.includes && <span className="muted"> beside the {l.includes} held</span>}{l.countsAs && <span className="muted"> counts as {l.countsAs}; never bought</span>}{l.wash && <> <span className="badge bad">wash risk</span></>}</td>
                     <td>{Math.abs(l.delta) < 0.005 ? '–' : <b>{l.delta > 0 ? 'Buy' : 'Sell'} {money(Math.abs(l.delta))}</b>}</td>
                     <td>{l.price ? num(Math.abs(l.shares), 4) : '–'}</td>
                     <td>{l.price ? money(l.price) : 'no price'}</td>

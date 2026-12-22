@@ -3,7 +3,7 @@ import { api, download } from '../api.js'
 import { useApp, useLoad, useAction } from '../hooks.js'
 import { Load, PageHead, Status, FileButton, Field } from '../ui/bits.jsx'
 import SaleOptions, { METHOD_NAMES } from '../ui/SaleOptions.jsx'
-import { FUNDS } from '../series.js'
+import { FUNDS, TRADED_AS } from '../series.js'
 import { money, signedMoney, num, date, parseNumber } from '../format.js'
 
 const KIND_NAMES = {
@@ -149,7 +149,7 @@ export default function Trades() {
               <input type="date" value={f.date} required onChange={(e) => set({ date: e.target.value })} />
             </Field>
             {!CASH(f.kind) && (
-              <Field label="Fund">
+              <Field label="Fund" hint={f.kind === 'buy' && TRADED_AS[String(f.symbol).trim().toUpperCase()] ? `${String(f.symbol).trim().toUpperCase()} is a reference fund, for signals and backtests. Orders use ${TRADED_AS[String(f.symbol).trim().toUpperCase()]}. Record it as it filled.` : undefined}>
                 <input list="funds" value={f.symbol} autoCapitalize="characters" onChange={(e) => set({ symbol: e.target.value })} />
               </Field>
             )}

@@ -697,7 +697,7 @@ func TestSeedValidation(t *testing.T) {
 
 func TestHistory(t *testing.T) {
 	h := History()
-	if len(h.Months) != 263 || h.Months[0] != "2005-01" || h.Months[262] != "2026-11" || len(h.Series) != 9 {
+	if len(h.Months) != 263 || h.Months[0] != "2005-01" || h.Months[262] != "2026-11" || len(h.Series) != 10 {
 		t.Fatalf("%d months, %d series", len(h.Months), len(h.Series))
 	}
 	// The manual's table (section 12): $10,000 became $286,368 under the
@@ -709,8 +709,72 @@ func TestHistory(t *testing.T) {
 		}
 		end[s.Key] = s.Values[len(s.Values)-1]
 	}
-	if !near(end["hhf2026"], 286368.25, 0.01) || !near(end["cpiGuided"]-end["weeklyRatio"], 522.30, 0.01) {
+	if !near(end["original"], 286368.25, 0.01) || !near(end["cpiGuided"]-end["weeklyRatio"], 522.30, 0.01) {
 		t.Errorf("final values = %v", end)
+	}
+
+	// The portfolio as invested is drawn from the guide's monthly returns
+	// (pages 31 and 32), which are printed to two decimals: compounded,
+	// they land within a tenth of a percent of the published $336,762.
+	inv := h.Series[0]
+	if inv.Key != "hhf2026" || inv.Label != "HHF2026" || len(inv.Returns) != 263 {
+		t.Fatalf("first series = %s %q with %d returns", inv.Key, inv.Label, len(inv.Returns))
+	}
+	if math.Abs(end["hhf2026"]/336762-1) > 0.001 {
+		t.Errorf("HHF2026 ends at %v", end["hhf2026"])
+	}
+	// What the guide says of them: 176 months up and 87 down, October 2008
+	// the worst at −16.13% and April 2020 the best at +13.44%; 2008 lost
+	// 20.57% and 2025 made 37.03%.
+	up, down := 0, 0
+	year := map[string]float64{}
+	for i, r := range inv.Returns {
+		if r > 0 {
+			up++
+		} else if r < 0 {
+			down++
+		}
+		y := h.Months[i][:4]
+		if _, ok := year[y]; !ok {
+			year[y] = 1
+		}
+		year[y] *= 1 + r/100
+	}
+	at := func(m string) float64 {
+		for i, x := range h.Months {
+			if x == m {
+				return inv.Returns[i]
+			}
+		}
+		return math.NaN()
+	}
+	if up != 176 || down != 87 || at("2008-10") != -16.13 || at("2020-04") != 13.44 || at("2006-06") != -0.003 {
+		t.Errorf("%d up, %d down, Oct 2008 %v, Apr 2020 %v, Jun 2006 %v", up, down, at("2008-10"), at("2020-04"), at("2006-06"))
+	}
+	for y, want := range map[string]float64{"2005": 9.97, "2008": -20.57, "2009": 44.84, "2020": 42.50, "2022": -10.36, "2025": 37.03, "2026": 4.86} {
+		if got := (year[y] - 1) * 100; math.Abs(got-want) > 0.06 {
+			t.Errorf("%s: %.2f%%, the guide has %.2f%%", y, got, want)
+		}
+	}
+	if got := Compound(100, []float64{10, -50, 0}); len(got) != 3 || got[0] != 110 || got[1] != 55 || got[2] != 55 {
+		t.Errorf("Compound = %v", got)
+	}
+
+	// The same strategy with QQQM and GLDM from 2021 (page 33): 71 months,
+	// 50 up, and $5,000 became $13,605.60.
+	mn := h.Minis
+	if mn == nil || mn.First != "2021-01" || len(mn.Returns) != 71 || mn.Label == "" || mn.Note == "" {
+		t.Fatalf("minis = %+v", mn)
+	}
+	up = 0
+	for _, r := range mn.Returns {
+		if r > 0 {
+			up++
+		}
+	}
+	grown := Compound(5000, mn.Returns)
+	if up != 50 || math.Abs(grown[70]/13605.60-1) > 0.001 {
+		t.Errorf("minis: %d up, ending at %v", up, grown[70])
 	}
 
 	// The guide's two tables (pages 13 and 24), the invested portfolio's
@@ -736,7 +800,7 @@ func TestHistory(t *testing.T) {
 	}
 	// The original study's table and its chart are the same simulation.
 	orig := h.Tables[1].Rows
-	if !near(orig[0].Final, end["hhf2026"], 1) || !near(orig[1].Final, end["cpiGuided"], 1) || !near(orig[2].Final, end["weeklyRatio"], 1) || !near(orig[3].Final, end["blend"], 1) {
+	if !near(orig[0].Final, end["original"], 1) || !near(orig[1].Final, end["cpiGuided"], 1) || !near(orig[2].Final, end["weeklyRatio"], 1) || !near(orig[3].Final, end["blend"], 1) {
 		t.Errorf("the original table does not match the series: %+v", orig[:4])
 	}
 }

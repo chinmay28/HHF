@@ -75,8 +75,8 @@ Open <http://127.0.0.1:8127>, then:
    in the app is worked out from these.
 2. **Prices fetch themselves** when the app opens; **Prices → Fetch latest
    prices** does it on demand. This brings in closes for VTI, QQQ, GLD,
-   TLT and BOXX, which value your account and move the two paper models on
-   from the guide's snapshot. They come from your Tickers server if one is
+   TLT and BOXX, which move the two paper models on from the guide's
+   snapshot, and for QQQM and GLDM, which value what you hold. They come from your Tickers server if one is
    running on the same machine, and otherwise from Yahoo. If the fetch is refused, use **Enter a session**
    or **Import observation log** on the same page.
 3. **Trades → Add a transaction.** Start with a deposit, then the purchases
@@ -120,10 +120,10 @@ Your record is one file, `hhf.json`; **Settings → Backup** downloads a copy.
 |---|---|
 | **Home** | Value, total and unrealized gain, realized gain and income this year, time-weighted and money-weighted return, deepest fall. Two rings — what you hold now and the selected model's target — with each fund's share against its target, largest holding first. Alerts for what the strategy needs you to do or enter next. |
 | **Trades** | Buys, sells, dividends (with a reinvested purchase in one step), interest, deposits, withdrawals, fees and splits. A sale can preview its tax under each lot method before you record it. CSV import and export. Open lots. |
-| **Compare** | Your return against paper portfolios begun on your first day — HHF2026, the original equal-weight HHF2026, and each model alone — each fund bought and held, and fixed mixes, with what your own deposits would be worth in each fund. Drawdown. The guide's simulated history, 2005–2026, with GLD bought and held drawn from fetched prices. Every chart zooms: buttons for the usual spans, From and To dates for any other, closer / wider / earlier / later, or drag across it with a mouse (double-click for everything). In a window the comparison lines restart at its first day, and a table gives each one's gain over it. |
+| **Compare** | Your return against paper portfolios begun on your first day — HHF2026, the original equal-weight HHF2026, and each model alone — each fund bought and held, and fixed mixes, with what your own deposits would be worth in each fund. Drawdown. Monthly returns a calendar year to a page: HHF2026, your account, the strategy with QQQM and GLDM, each model alone, and VTI, the Nasdaq-100 and gold. The guide's simulated history, 2005–2026, with HHF2026 itself drawn from its published monthly returns and gold bought and held drawn from fetched prices. Every chart zooms: buttons for the usual spans, From and To dates for any other, closer / wider / earlier / later, or drag across it with a mouse (double-click for everything). In a window the comparison lines restart at its first day, and a table gives each one's gain over it. |
 | **Tax** | The year netted the way Schedule D does it: short-term, long-term and gold (collectibles, 28%), the $3,000 loss limit, carryovers, wash sales, net investment income tax and state tax. Each lot's tax if sold today against waiting for long-term treatment. A sale simulator. Losses worth harvesting. How much extra short-term gain the stock mix's historical lead can absorb. |
-| **Strategy** | Which model is selected and the target to invest in (70% of its stocks in QQQ, 30% in VTI). Both paper models' values, the month-end record with the gap that drives selection, WeeklyRatio's gold steps and trend checks, the dates the rules run on, rebalance orders for your account with the tax each sale adds, a calculator for each model, and the 36-month review with its three comparisons. |
-| **Prices** | Closing prices for the five funds (and opens and dividends on the sessions that need them), by hand, by CSV, in the tracker's observation-log format, or fetched. Monthly CPI. |
+| **Strategy** | Which model is selected and the target to invest in (70% of its stocks in QQQM, 30% in VTI, gold in GLDM). Both paper models' values, the month-end record with the gap that drives selection, WeeklyRatio's gold steps and trend checks, the dates the rules run on, rebalance orders for your account with the tax each sale adds, a calculator for each model, and the 36-month review with its three comparisons. |
+| **Prices** | Closing prices for the five funds the models read and the two traded in place of QQQ and GLD (and opens and dividends on the sessions that need them), by hand, by CSV, in the tracker's observation-log format, or fetched. Monthly CPI. |
 
 ![Compare: the account against the models and the funds](docs/screenshots/compare.jpg)
 
@@ -192,8 +192,25 @@ phone) or connects to a server you run elsewhere. See
 
 HHF2026 holds whichever of two rule-based models led over the last twelve
 months, switching only when the lead is more than one point. Whatever share
-the selected model gives to stocks is invested **70% in QQQ and 30% in VTI**;
-gold, bonds and BOXX are held at the model's own weights.
+the selected model gives to stocks is invested **70% in QQQM and 30% in VTI**;
+gold (in **GLDM**), bonds and BOXX are held at the model's own weights.
+
+**Trade QQQM and GLDM. QQQ and GLD are reference funds.** The models, their
+paper accounts and every backtest are worked out in QQQ and GLD, whose
+histories reach back to 2004; those two are used for backtesting and paper
+signals only and never go on an order ticket. Orders, targets, holdings
+and the live comparisons use QQQM and GLDM, which hold the same things at
+a lower fee. The app keeps the two apart:
+
+- Targets and rebalance orders name VTI, QQQM, GLDM, TLT and BOXX.
+- The models' gold ratio is always VTI ÷ GLD. GLDM trades near a fifth of
+  GLD's price, so a GLDM price there would switch every gold step on.
+- QQQ or GLD already held counts as the same exposure: a change of ticker
+  alone asks for no sale and no second purchase.
+- GLDM is taxed as a collectible, as GLD is. A record made before this
+  change gains GLDM and QQQM in its tax settings when it is next opened.
+- In backtest tables an asterisk (QQQM\*, GLDM\*) marks a figure worked
+  out in the reference fund.
 
 - **CPIGuided** — a monthly stock-and-gold split set from the VTI/GLD price
   ratio, its 18-month trend and inflation; trades at the next month's first
@@ -207,8 +224,11 @@ that hold VTI and QQQ equally and pay 0.10% on every dollar traded. The 70/30
 mix, deposits and withdrawals never enter that comparison.
 
 The full description is the investor guide, included as
-[docs/HHF2026-QQQ70-VTI30-Investor-Guide.pdf](docs/HHF2026-QQQ70-VTI30-Investor-Guide.pdf)
-and opened with the **Guide** button at the top of every page. Two companion documents are in `docs/` as
+[docs/HHF2026-QQQM70-VTI30-Investor-Guide.pdf](docs/HHF2026-QQQM70-VTI30-Investor-Guide.pdf)
+and opened with the **Guide** button at the top of every page. The fund
+review, [docs/HHF2026-2027-Fund-Review.pdf](docs/HHF2026-2027-Fund-Review.pdf),
+sets out why orders use QQQM and GLDM and is opened from the monthly
+returns table on Compare. Two companion documents are in `docs/` as
 supplied: the agent manual and the single-file tracker.
 
 **Names and editions.** The guide and this app say CPIGuided and WeeklyRatio.
@@ -233,13 +253,15 @@ each model alone at 70/30, and CPIGuided alone with equal stock funds. The
 Compare page draws them; the Strategy page's review sets your account against
 the three the guide names.
 
-The **simulated history** on the Compare page is the guide's: its table of
-results for the 70/30 portfolio, and the month-by-month values of the
-original equal-weight study, which is the only monthly series the supplied
-documents contain.
+The **simulated history** on the Compare page is the guide's: its tables of
+results, HHF2026's own monthly returns from 2005 (pages 31 and 32, printed
+to two decimals, so the line they compound to ends within 0.05% of the
+published $336,762), the month-by-month values of the original equal-weight
+study, and the returns of the same strategy with QQQM and GLDM since those
+funds' histories allow it (page 33, from January 2021).
 
-For this the models need the **five funds' closes** (VTI, QQQ, GLD, TLT,
-BOXX) on the sessions their rules run on — each week's last session, each
+For this the models need the **five reference funds' closes** (VTI, QQQ, GLD, TLT,
+BOXX; never QQQM's or GLDM's) on the sessions their rules run on — each week's last session, each
 month's first and last, and distribution ex-dates — plus **opens** for VTI,
 QQQ and GLD on a month's first session, **dividends** on ex-dates, and the
 monthly **CPI-U** level. The Prices page says exactly which session is needed

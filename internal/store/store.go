@@ -26,6 +26,7 @@ import (
 	"github.com/chinmay28/HHF/internal/ledger"
 	"github.com/chinmay28/HHF/internal/paper"
 	"github.com/chinmay28/HHF/internal/prices"
+	"github.com/chinmay28/HHF/internal/strategy"
 	"github.com/chinmay28/HHF/internal/tax"
 )
 
@@ -115,6 +116,29 @@ func (d *Doc) normalize() {
 	if d.Settings.Tax.QualifiedSymbols == nil {
 		d.Settings.Tax.QualifiedSymbols = []string{}
 	}
+	// A record from before orders moved to QQQM and GLDM lists only the
+	// reference funds. The trading funds are taxed the same way: gold held
+	// in a trust is a collectible under either ticker.
+	d.Settings.Tax.CollectibleSymbols = withTrading(d.Settings.Tax.CollectibleSymbols)
+	d.Settings.Tax.QualifiedSymbols = withTrading(d.Settings.Tax.QualifiedSymbols)
+}
+
+// withTrading adds, after each reference fund in a list, the fund traded
+// in its place if the list lacks it.
+func withTrading(symbols []string) []string {
+	have := map[string]bool{}
+	for _, s := range symbols {
+		have[s] = true
+	}
+	out := make([]string, 0, len(symbols))
+	for _, s := range symbols {
+		out = append(out, s)
+		if t := strategy.TradingFund(s); t != s && !have[t] {
+			have[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Validate checks the rule the store exists to keep: the settings are sound

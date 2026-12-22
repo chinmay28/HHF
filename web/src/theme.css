@@ -256,6 +256,12 @@ dl.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .chart .brush { fill: var(--ink); opacity: 0.1; }
 .chart svg { user-select: none; -webkit-user-select: none; }
 .zoom { display: grid; gap: 8px; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pager .chip { padding: 4px 10px; min-height: 30px; }
+.pager .chip:disabled { opacity: 0.4; cursor: default; }
+.pager select { width: auto; min-height: 30px; padding: 2px 8px; }
+table.monthly th { white-space: nowrap; }
+table.monthly td { font-variant-numeric: tabular-nums; }
 .rangebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .rangebar .chip { padding: 4px 10px; min-height: 30px; }
 .rangebar .chip:disabled { opacity: 0.4; cursor: default; }

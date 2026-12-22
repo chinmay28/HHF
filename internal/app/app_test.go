@@ -43,7 +43,7 @@ func mustAdd(t *testing.T, doc *store.Doc, txns ...ledger.Txn) {
 
 // launched is the guide's page-10 example: $20,000 into WeeklyRatio's
 // 90% stocks, 5% gold and 5% BOXX at the January 4, 2027 open, which is
-// 27% VTI and 63% QQQ. With no prices on file the models stand at the
+// 27% VTI and 63% QQQM. With no prices on file the models stand at the
 // manual's snapshot, where WeeklyRatio is selected at that target.
 func launched(t *testing.T) store.Doc {
 	t.Helper()
@@ -51,8 +51,8 @@ func launched(t *testing.T) store.Doc {
 	mustAdd(t, &doc,
 		ledger.Txn{Date: dd("2027-01-04"), Kind: ledger.Deposit, Amount: n("20000")},
 		buy("2027-01-04", "VTI", "15", "360"),
-		buy("2027-01-04", "QQQ", "21", "600"),
-		buy("2027-01-04", "GLD", "3", "333"),
+		buy("2027-01-04", "QQQM", "21", "600"),
+		buy("2027-01-04", "GLDM", "3", "333"),
 		buy("2027-01-04", "BOXX", "8", "125"),
 	)
 	return doc
@@ -70,6 +70,12 @@ func withYear(t *testing.T, doc *store.Doc) {
 	defer f.Close()
 	if _, err := ImportObservations(doc, f); err != nil {
 		t.Fatal(err)
+	}
+	// The observation log holds the reference funds, which is all the
+	// models read. The account holds QQQM and GLDM, whose prices a fetch
+	// would bring; here the reference funds' stand in for them.
+	for ref, trade := range map[string]string{"QQQ": "QQQM", "GLD": "GLDM"} {
+		doc.Prices.Upsert(trade, doc.Prices[ref]...)
 	}
 }
 
@@ -94,7 +100,7 @@ func TestOverviewOfANewRecord(t *testing.T) {
 	// Its own target keeps the stock funds equal; the account's is 70/30.
 	if o.Active.Model != strategy.WeeklyRatio ||
 		o.Active.ModelTarget != (strategy.Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}) ||
-		o.Active.Target != (strategy.Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}) {
+		o.Active.Target != (strategy.Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}) {
 		t.Errorf("active = %+v", o.Active)
 	}
 	if !within(o.Models.CPIGuided, 107.17722319, 1e-8) || o.Models.Through != dd("2026-12-18") || o.Models.Marks != nil {
@@ -102,7 +108,7 @@ func TestOverviewOfANewRecord(t *testing.T) {
 	}
 	// December 21 is an ex-date the models need, but it has not closed
 	// yet: the only thing to say is that nothing is invested.
-	if len(o.Alerts) != 1 || o.Alerts[0].Level != "info" || !strings.Contains(o.Alerts[0].Text, "27% VTI, 63% QQQ, 5% GLD, 5% BOXX") {
+	if len(o.Alerts) != 1 || o.Alerts[0].Level != "info" || !strings.Contains(o.Alerts[0].Text, "27% VTI, 63% QQQM, 5% GLDM, 5% BOXX") {
 		t.Errorf("alerts:\n%s", alertTexts(o))
 	}
 	// December 24 (eligible close), December 31 (month-end), January 4 (open)
@@ -125,7 +131,7 @@ func TestOverviewOfANewRecord(t *testing.T) {
 	// With the year-end on file, the first purchase is called for.
 	withYear(t, &doc)
 	o, _ = BuildOverview(doc, dd("2027-01-02"))
-	if len(o.Alerts) != 1 || o.Alerts[0].Level != "action" || !strings.Contains(o.Alerts[0].Text, "First purchase at the 2027-01-04 open: WeeklyRatio is selected. Its target is 27% VTI, 63% QQQ, 5% GLD, 5% BOXX.") {
+	if len(o.Alerts) != 1 || o.Alerts[0].Level != "action" || !strings.Contains(o.Alerts[0].Text, "First purchase at the 2027-01-04 open: WeeklyRatio is selected. Its target is 27% VTI, 63% QQQM, 5% GLDM, 5% BOXX.") {
 		t.Errorf("alerts:\n%s", alertTexts(o))
 	}
 }
@@ -139,7 +145,7 @@ func TestOverviewFollowsTheModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(alertTexts(o), "action/rebalance: Switch to CPIGuided at the 2027-07-01 open") || !strings.Contains(alertTexts(o), "Reset to 30% VTI, 70% QQQ.") {
+	if !strings.Contains(alertTexts(o), "action/rebalance: Switch to CPIGuided at the 2027-07-01 open") || !strings.Contains(alertTexts(o), "Reset to 30% VTI, 70% QQQM.") {
 		t.Errorf("alerts:\n%s", alertTexts(o))
 	}
 	if o.Active.Model != strategy.CPIGuided || o.Active.Since != dd("2027-06-30") {
@@ -150,7 +156,7 @@ func TestOverviewFollowsTheModels(t *testing.T) {
 	for _, h := range o.Holdings {
 		rows[h.Symbol] = h.Target
 	}
-	if rows["VTI"] != 30 || rows["QQQ"] != 70 || rows["GLD"] != 0 || rows["BOXX"] != 0 {
+	if rows["VTI"] != 30 || rows["QQQM"] != 70 || rows["GLDM"] != 0 || rows["BOXX"] != 0 {
 		t.Errorf("targets = %v", rows)
 	}
 	// Once the open has passed there is nothing pending.
@@ -173,7 +179,7 @@ func TestOverviewFollowsTheModels(t *testing.T) {
 func TestOverviewAfterLaunch(t *testing.T) {
 	doc := launched(t)
 	doc.Prices.Upsert("VTI", prices.Bar{Date: dd("2027-01-08"), Close: 370})
-	doc.Prices.Upsert("QQQ", prices.Bar{Date: dd("2027-01-08"), Close: 590})
+	doc.Prices.Upsert("QQQM", prices.Bar{Date: dd("2027-01-08"), Close: 590})
 	o, err := BuildOverview(doc, dd("2027-01-08"))
 	if err != nil {
 		t.Fatal(err)
@@ -220,18 +226,18 @@ func TestOverviewAddsARowForAnUnheldTargetFund(t *testing.T) {
 	for _, h := range o.Holdings {
 		syms = append(syms, h.Symbol)
 	}
-	if strings.Join(syms, ",") != "VTI,QQQ,GLD,BOXX" {
+	if strings.Join(syms, ",") != "VTI,QQQM,GLDM,BOXX" {
 		t.Errorf("rows = %v", syms)
 	}
 	if o.Holdings[1].Shares != 0 || o.Holdings[1].Drift != -63 {
-		t.Errorf("QQQ row = %+v", o.Holdings[1])
+		t.Errorf("QQQM row = %+v", o.Holdings[1])
 	}
 }
 
 func TestPerformance(t *testing.T) {
 	doc := launched(t)
-	for _, sym := range []string{"VTI", "QQQ", "GLD"} {
-		base := map[string]float64{"VTI": 360, "QQQ": 600, "GLD": 333}[sym]
+	for _, sym := range []string{"VTI", "QQQM", "GLDM"} {
+		base := map[string]float64{"VTI": 360, "QQQM": 600, "GLDM": 333}[sym]
 		doc.Prices.Upsert(sym,
 			prices.Bar{Date: dd("2026-12-31"), Close: base},
 			prices.Bar{Date: dd("2027-01-04"), Open: base, Close: base},
@@ -253,7 +259,7 @@ func TestPerformance(t *testing.T) {
 	for _, c := range p.Curves {
 		keys[c.Key] = c.Return
 	}
-	for _, k := range []string{"VTI", "QQQ", "GLD", "mix-50-50", "mix-38-38-24"} {
+	for _, k := range []string{"VTI", "QQQM", "GLDM", "mix-50-50", "mix-38-38-24"} {
 		if _, ok := keys[k]; !ok {
 			t.Errorf("no %s curve; have %v", k, keys)
 		}
@@ -290,7 +296,7 @@ func TestTaxReport(t *testing.T) {
 		sell("2027-03-01", "VTI", "5", "380"), // 100 short-term gain
 		ledger.Txn{Date: dd("2027-03-25"), Kind: ledger.Dividend, Symbol: "VTI", Amount: n("20")},
 	)
-	doc.Prices.Upsert("QQQ", prices.Bar{Date: dd("2027-06-01"), Close: 560})
+	doc.Prices.Upsert("QQQM", prices.Bar{Date: dd("2027-06-01"), Close: 560})
 	doc.Prices.Upsert("VTI", prices.Bar{Date: dd("2027-06-01"), Close: 400})
 	r, err := BuildTax(doc, dd("2027-06-01"), 0)
 	if err != nil {
@@ -366,7 +372,7 @@ func TestRebalance(t *testing.T) {
 	if v.Model != strategy.WeeklyRatio || v.Problem != "" || len(v.Lines) != 4 {
 		t.Fatalf("view = %+v", v)
 	}
-	if v.Target != (strategy.Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}) {
+	if v.Target != (strategy.Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}) {
 		t.Errorf("target = %+v", v.Target)
 	}
 	if v.Lines[0].Delta != n("5400") || v.Lines[0].Shares != n("15") || v.Lines[1].Delta != n("12600") || v.Lines[1].Shares != 0 {
@@ -388,7 +394,7 @@ func TestRebalance(t *testing.T) {
 		t.Errorf("BOXX = %+v", by["BOXX"])
 	}
 	// 20,000 in all: 4,800 VTI, 11,200 QQQ, 4,000 gold.
-	if by["GLD"].Target != n("4000") || by["VTI"].Delta != n("-600") || by["QQQ"].Delta != n("-1400") {
+	if by["GLDM"].Target != n("4000") || by["VTI"].Delta != n("-600") || by["QQQM"].Delta != n("-1400") {
 		t.Errorf("lines = %+v", v.Lines)
 	}
 	if v.Tax != 0 {
@@ -409,9 +415,9 @@ func TestRebalance(t *testing.T) {
 
 	// A target that fails the audit is flagged but still worked out: here
 	// a model's own, with the stock funds equal.
-	bad := strategy.SplitStocks(80)
+	bad := strategy.Ticket{VTI: 40, QQQM: 40, GLDM: 20}
 	v, _ = BuildRebalance(doc, dd("2027-02-01"), &bad, 0)
-	if !strings.Contains(v.Problem, "70% QQQ and 30% VTI") || len(v.Lines) == 0 {
+	if !strings.Contains(v.Problem, "70% QQQM and 30% VTI") || len(v.Lines) == 0 {
 		t.Errorf("problem = %q", v.Problem)
 	}
 
@@ -419,10 +425,10 @@ func TestRebalance(t *testing.T) {
 
 func TestRebalanceTaxAndWashWarnings(t *testing.T) {
 	doc := launched(t)
-	mustAdd(t, &doc, sell("2027-02-01", "GLD", "1", "300")) // a 33 loss
+	mustAdd(t, &doc, sell("2027-02-01", "GLDM", "1", "300")) // a 33 loss
 	doc.Prices.Upsert("VTI", prices.Bar{Date: dd("2027-02-19"), Close: 400})
-	doc.Prices.Upsert("QQQ", prices.Bar{Date: dd("2027-02-19"), Close: 600})
-	doc.Prices.Upsert("GLD", prices.Bar{Date: dd("2027-02-19"), Close: 300})
+	doc.Prices.Upsert("QQQM", prices.Bar{Date: dd("2027-02-19"), Close: 600})
+	doc.Prices.Upsert("GLDM", prices.Bar{Date: dd("2027-02-19"), Close: 300})
 	target := strategy.Invest(strategy.SplitStocks(80))
 	v, err := BuildRebalance(doc, dd("2027-02-19"), &target, 0)
 	if err != nil {
@@ -432,8 +438,8 @@ func TestRebalanceTaxAndWashWarnings(t *testing.T) {
 	for _, l := range v.Lines {
 		by[l.Symbol] = l
 	}
-	if !by["GLD"].Wash {
-		t.Errorf("buying GLD 18 days after selling it at a loss should warn: %+v", by["GLD"])
+	if !by["GLDM"].Wash {
+		t.Errorf("buying GLDM 18 days after selling it at a loss should warn: %+v", by["GLDM"])
 	}
 	if by["VTI"].Delta >= 0 || by["VTI"].Tax <= 0 {
 		t.Errorf("selling VTI at a gain should show tax: %+v", by["VTI"])
@@ -783,8 +789,8 @@ func TestStartingBeforeTheGuidesLaunch(t *testing.T) {
 	mustAdd(t, &doc,
 		ledger.Txn{Date: dd("2026-12-22"), Kind: ledger.Deposit, Amount: n("20000")},
 		buy("2026-12-22", "VTI", "15", "358"),
-		buy("2026-12-22", "QQQ", "18", "698"),
-		buy("2026-12-22", "GLD", "3", "329"),
+		buy("2026-12-22", "QQQM", "18", "698"),
+		buy("2026-12-22", "GLDM", "3", "329"),
 		buy("2026-12-22", "BOXX", "8", "119.60"),
 	)
 	withYear(t, &doc)
@@ -793,7 +799,7 @@ func TestStartingBeforeTheGuidesLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Active.Model != strategy.WeeklyRatio || o.Active.Target != (strategy.Weights{VTI: 27, QQQ: 63, GLD: 5, BOXX: 5}) {
+	if o.Active.Model != strategy.WeeklyRatio || o.Active.Target != (strategy.Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}) {
 		t.Errorf("active = %+v", o.Active)
 	}
 	if strings.Contains(alertTexts(o), "First purchase") || strings.Contains(alertTexts(o), "Nothing is invested") {
@@ -853,5 +859,69 @@ func TestReviewStart(t *testing.T) {
 		if got := reviewStart(dd(c.launch)); got != dd(c.want) {
 			t.Errorf("reviewStart(%s) = %s, want %s", c.launch, got, c.want)
 		}
+	}
+}
+
+// QQQ and GLD bought before orders moved to QQQM and GLDM are the same
+// exposure: they are shown against the target once, and the rebalance asks
+// for no sale and no second purchase.
+func TestReferenceFundsAlreadyHeld(t *testing.T) {
+	doc := store.NewDoc()
+	mustAdd(t, &doc,
+		ledger.Txn{Date: dd("2027-01-04"), Kind: ledger.Deposit, Amount: n("20000")},
+		buy("2027-01-04", "VTI", "15", "360"),
+		buy("2027-01-04", "QQQ", "21", "600"),
+		buy("2027-01-04", "GLD", "3", "333"),
+		buy("2027-01-04", "BOXX", "8", "125"),
+	)
+	o, err := BuildOverview(doc, dd("2027-01-04"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	target := map[string]float64{}
+	for _, h := range o.Holdings {
+		rows = append(rows, h.Symbol)
+		target[h.Symbol] = h.Target
+	}
+	if strings.Join(rows, ",") != "VTI,QQQ,GLD,BOXX" || target["QQQ"] != 63 || target["GLD"] != 5 {
+		t.Errorf("rows = %v, targets = %v", rows, target)
+	}
+	v, err := BuildRebalance(doc, dd("2027-01-04"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range v.Lines {
+		if l.Delta.Abs() > n("10") { // the cash left over, a dollar here and there
+			t.Errorf("line = %+v", l)
+		}
+	}
+	if v.Plan.Sells != 0 {
+		t.Errorf("a change of ticker sold something: %+v", v.Plan)
+	}
+	// When the Nasdaq-100 must shrink it is the QQQ held that is sold, at
+	// QQQ's price and with its tax: all 21 shares for an all-VTI target.
+	doc.Prices.Upsert("QQQ", prices.Bar{Date: dd("2027-01-04"), Close: 700})
+	allVTI := strategy.Ticket{VTI: 100}
+	v, _ = BuildRebalance(doc, dd("2027-01-04"), &allVTI, 0)
+	for _, l := range v.Lines {
+		if l.Symbol == "QQQ" && (l.Shares != n("-21") || l.Price != 700 || l.Tax <= 0 || l.CountsAs != "QQQM") {
+			t.Errorf("QQQ sale = %+v", l)
+		}
+		if l.Symbol == "QQQM" {
+			t.Errorf("a QQQM line with none held: %+v", l)
+		}
+	}
+
+	// Some QQQM bought since: QQQ keeps no target of its own, so the
+	// 63% is counted once.
+	mustAdd(t, &doc, ledger.Txn{Date: dd("2027-01-05"), Kind: ledger.Deposit, Amount: n("600")}, buy("2027-01-05", "QQQM", "2", "300"))
+	o, _ = BuildOverview(doc, dd("2027-01-05"))
+	target = map[string]float64{}
+	for _, h := range o.Holdings {
+		target[h.Symbol] = h.Target
+	}
+	if target["QQQM"] != 63 || target["QQQ"] != 0 || target["GLD"] != 5 {
+		t.Errorf("targets with both held = %v", target)
 	}
 }

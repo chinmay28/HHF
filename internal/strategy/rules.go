@@ -3,13 +3,14 @@
 // arithmetic of a rebalance.
 //
 // Every function here is a pure calculation on inputs the caller supplies,
-// following the 2027 investor guide (docs/HHF2026-QQQ70-VTI30-Investor-Guide.pdf);
+// following the 2027 investor guide (docs/HHF2026-QQQM70-VTI30-Investor-Guide.pdf);
 // the page each rule comes from is cited where it is implemented. The package
 // does not simulate the paper accounts; the paper package does.
 //
 // A model's target divides its stock allocation equally between VTI and
 // QQQ, and that is what its paper account holds. The investment portfolio
-// holds the same stock total as 70% QQQ and 30% VTI: see Invest.
+// holds the same stock total as 70% QQQM and 30% VTI, and its gold in
+// GLDM: see Invest and Ticket.
 package strategy
 
 import (
@@ -27,7 +28,9 @@ const (
 // Valid reports whether m names a model.
 func (m Model) Valid() bool { return m == CPIGuided || m == WeeklyRatio }
 
-// Funds are the five funds the strategy holds, in the guide's order.
+// Funds are the five funds the models and their paper accounts are worked
+// out in, in the guide's order. QQQ and GLD among them are reference funds:
+// see TradingFunds for what is bought.
 var Funds = []string{"VTI", "QQQ", "GLD", "TLT", "BOXX"}
 
 // Weights is a target allocation in percent of the portfolio.
@@ -95,34 +98,10 @@ func (w Weights) CheckModel() string {
 	return ""
 }
 
-// CheckInvest is Check for a target of the investment portfolio: QQQ must
-// be 70% of the stock allocation and VTI 30% (page 23).
-func (w Weights) CheckInvest() string {
-	if msg := w.Check(); msg != "" {
-		return msg
-	}
-	if math.Abs(w.QQQ-QQQShare*w.Stocks()) > 1e-6 {
-		return "the stock allocation is not 70% QQQ and 30% VTI"
-	}
-	return ""
-}
-
-// QQQShare is the part of the stock allocation the investment portfolio
-// puts in QQQ; the rest is VTI (page 2). The two paper accounts that choose
-// the model keep the stock funds equal, and that does not change.
-const QQQShare = 0.70
-
-// Invest turns a model's target into the investment portfolio's (page 2):
-// the same stock total with 70% of it in QQQ and 30% in VTI, and gold and
-// the defensive funds at the model's own weights. A 70% stock target
-// becomes 49% QQQ and 21% VTI.
-func Invest(model Weights) Weights {
-	return model.WithQQQ(QQQShare)
-}
-
-// WithQQQ returns the target with its stock allocation divided so that the
-// given fraction of it is QQQ. WithQQQ(0.5) is a model's own target.
-func (w Weights) WithQQQ(share float64) Weights {
+// WithNasdaq returns the target with its stock allocation divided so that
+// the given fraction of it is the Nasdaq-100 fund. WithNasdaq(0.5) is a
+// model's own target.
+func (w Weights) WithNasdaq(share float64) Weights {
 	stocks := w.Stocks()
 	w.QQQ = roundWeight(share * stocks)
 	w.VTI = roundWeight(stocks - w.QQQ)
@@ -176,7 +155,7 @@ type CPIGuidedResult struct {
 	// Weights is the model's own allocation for Adopted, with the stock
 	// funds equal, and Invest the investment portfolio's.
 	Weights Weights `json:"weights"`
-	Invest  Weights `json:"invest"`
+	Invest  Ticket  `json:"invest"`
 }
 
 // CPIGuidedTarget applies the monthly rule (page 6):
@@ -295,7 +274,7 @@ func BondsQualify(weeklyTLT []float64) (qualifies, ok bool) {
 // for each active step. When stocks are weak, gold is at least 5 points and
 // another 5 go to TLT if bonds qualify, otherwise to BOXX. What remains is
 // split equally between VTI and QQQ: this is the model's own target, and
-// Invest gives the investment portfolio's.
+// Invest gives the investment portfolio's ticket.
 func WeeklyRatioTarget(f Flags, stocksWeak, bondsQualify bool) Weights {
 	w := Weights{GLD: 10 * float64(f.Count())}
 	if stocksWeak {
