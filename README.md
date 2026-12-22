@@ -1,0 +1,175 @@
+# HHF Portfolio
+
+A portfolio visualizer and profit tracker for the **HHF2026** strategy: enter
+your trades, see what you hold and what you have made, compare it with the
+strategy on paper and with simply holding the funds, and plan around tax.
+
+It is one Go binary that serves a web app you can install on a phone or a
+desktop (a PWA), plus an Android app that carries the same binary inside it.
+Your record lives in one JSON file on your own machine.
+
+![The home page: value, gains, holdings against target](docs/screenshots/home.jpg)
+
+*The screenshots show invented prices and trades, not market data or a real account.*
+
+## What it does
+
+| Page | |
+|---|---|
+| **Home** | Value, total and unrealized gain, realized gain and income this year, time-weighted and money-weighted return, deepest fall. Holdings against the selected model's target. Alerts for what the strategy needs you to do or enter next. |
+| **Trades** | Buys, sells, dividends (with a reinvested purchase in one step), interest, deposits, withdrawals, fees and splits. A sale can preview its tax under each lot method before you record it. CSV import and export. Open lots. |
+| **Compare** | Your return against HHF2026 on paper, CPIGuided, WeeklyRatio, a 50/50 blend of the two, CPIGuided started on your first day, each fund bought and held, and fixed mixes — with what your own deposits would be worth in each. Drawdown. The guide's simulated history, 2005–2026. |
+| **Tax** | The year netted the way Schedule D does it: short-term, long-term and gold (collectibles, 28%), the $3,000 loss limit, carryovers, wash sales, net investment income tax and state tax. Each lot's tax if sold today against waiting for long-term treatment. A sale simulator. Losses worth harvesting. The guide's switching budget. |
+| **Strategy** | Which model is selected and its target. Both paper models' values, the month-end record with the gap that drives selection, WeeklyRatio's gold steps and trend checks, the dates the rules run on, rebalance orders for your account with the tax each sale adds, a calculator for each model, and the 36-month review. |
+| **Prices** | Closing prices for the five funds (and opens and dividends on the sessions that need them), by hand, by CSV, in the tracker's observation-log format, or fetched. Monthly CPI. |
+
+![Compare: the account against the models and the funds](docs/screenshots/compare.jpg)
+
+## Run it
+
+```bash
+go run ./cmd/hhf serve        # or: make build && ./hhf serve
+```
+
+Open <http://127.0.0.1:8127>. In Chrome, Edge or Safari, "Install" (or "Add to
+Home Screen") makes it an app.
+
+The data file is `hhf.json` in your user configuration directory
+(`~/.config/hhf/` on Linux, `~/Library/Application Support/hhf/` on macOS);
+`--data FILE` puts it elsewhere. Settings → Backup downloads the whole record
+as one file and restores from one.
+
+```
+hhf serve [flags]
+  --host ADDR           address to listen on (default 127.0.0.1)
+  --port N              port to listen on (default 8127; 0 picks a free one)
+  --data FILE           the data file
+  --password-file FILE  read the password from FILE
+  --no-fetch            do not fetch prices from the internet
+```
+
+Each flag has an environment variable: `HHF_HOST`, `HHF_PORT`, `HHF_DATA`,
+`HHF_PASSWORD_FILE`, `HHF_NO_FETCH`, and `HHF_PASSWORD` for the password
+itself.
+
+**On your own computer only**, no password is needed: the server listens on
+the loopback address, answers only requests addressed to it by a loopback
+name, and refuses changes sent from another site's page. **To reach it from your phone or another computer**, give
+it a password and an address to listen on, and put it behind HTTPS (a reverse
+proxy or a private network such as Tailscale) — the password otherwise crosses
+the network in the clear:
+
+```bash
+HHF_PASSWORD='something long' ./hhf serve --host 0.0.0.0
+```
+
+The server will not listen beyond loopback without a password.
+
+## Android
+
+`apps/android` is the phone app: a thin shell around the same web client that
+either runs the `hhf` server on the phone itself (your data stays on the
+phone) or connects to a server you run elsewhere. See
+[apps/android/README.md](apps/android/README.md) for building it.
+
+## The strategy, and what the app runs
+
+HHF2026 holds whichever of two rule-based models led over the last twelve
+months, switching only when the lead is more than one point:
+
+- **CPIGuided** — a monthly stock-and-gold split set from the VTI/GLD price
+  ratio, its 18-month trend and inflation; trades at the next month's first
+  open, and only when its stock target moves by 10 points or more.
+- **WeeklyRatio** — adds gold in five 10% steps as stocks grow expensive
+  against gold, with a small bond-or-cash defense when stocks are weak; it
+  reads the ratio weekly and trades on a four-week schedule.
+
+The full description is the investor guide, included as
+[docs/HHF2026-CPIGuided-WeeklyRatio.pdf](docs/HHF2026-CPIGuided-WeeklyRatio.pdf)
+and opened from the Strategy page. Two companion documents are in `docs/` as
+supplied: the agent manual and the single-file tracker.
+
+**Names.** The guide and this app say CPIGuided and WeeklyRatio. The agent
+manual and the tracker were written earlier and still call them "Split V2" and
+"V4" (and the hybrid "V5"); the app reads either.
+
+The app runs both models itself. It starts from the manual's snapshot
+(December 18, 2026) and replays every session since from the prices on file,
+so the selected model, its target, and the paper values are always derived,
+never typed in. The replay is a Go port of the reference program in the
+manual, and is tested against that program session by session.
+
+For this the models need the **five funds' closes** (VTI, QQQ, GLD, TLT,
+BOXX) on the sessions their rules run on — each week's last session, each
+month's first and last, and distribution ex-dates — plus **opens** for VTI,
+QQQ and GLD on a month's first session, **dividends** on ex-dates, and the
+monthly **CPI-U** level. The Prices page says exactly which session is needed
+next. If a required session is missing the models stop there and say so; they
+never guess.
+
+![Strategy: month-end decisions and WeeklyRatio's reading](docs/screenshots/strategy.jpg)
+
+## Getting data in
+
+- **Trades**: the form, or a CSV with a header row. Columns, in any order:
+  `date, kind, symbol, shares, price, amount, fee, method, qualified, note`
+  (`kind` is buy, sell, dividend, interest, deposit, withdrawal, fee or
+  split; `type`, `ticker`, `quantity` and similar headings are understood).
+- **Prices**: "Fetch latest prices" asks Yahoo Finance's public chart
+  endpoint for the five funds and any extra comparison funds. It is an
+  unofficial source that can change or refuse without notice; when it does,
+  enter the session by hand or import a CSV (`date, close` and optionally
+  `symbol, open, dividend`). Start the server with `--no-fetch` to never
+  call out.
+- **The tracker's observation log** (`date, VTI_close, … , CPI_year_ago`)
+  imports and exports unchanged, so the app and the tracker can be kept in
+  step.
+
+## What to keep in mind
+
+- **Tax figures are estimates** at the marginal rates you set in Settings.
+  They do not work out brackets, the alternative minimum tax, or anything
+  about the rest of your return. Your broker's Form 1099-B is the record.
+- **Paper results are not real results.** The models pay a modeled 0.10% on
+  each trade and no tax.
+- **Splits**: record a split of a fund you hold as a Split transaction. The
+  models do not adjust prices for splits; if one of the five funds splits,
+  the replay stops at the jump rather than misread it.
+- Nothing here is investment or tax advice.
+
+## How it is built
+
+Go with no third-party dependencies; React for the web client.
+
+```
+cmd/hhf             the command: flags, the listener, shutdown
+internal/day        calendar dates
+internal/dec        fixed-point decimals for money and shares
+internal/market     the NYSE calendar, by rule: sessions, week and month closes
+internal/ledger     transactions → cash, tax lots, realized sales, wash sales
+internal/tax        a year's tax, lot planning, sale simulation, switching budget
+internal/prices     the price book, CSV, the fetcher
+internal/strategy   the two models' rules, the rule calendar, rebalancing
+internal/paper      the paper models: snapshot, session-by-session replay,
+                    the tracker's CSV, the guide's simulated history
+internal/perf       time-weighted and money-weighted return, drawdown,
+                    comparisons
+internal/store      the JSON data file: atomic writes, one writer
+internal/app        the views the pages show, and every change to the record
+internal/server     the HTTP API, sessions, static files
+internal/hostenv    what the server needs told on Android (DNS)
+internal/web        the built web client, embedded
+web/                the web client's source
+apps/android        the Android app
+docs/               the guide, the agent manual, the tracker
+```
+
+```bash
+make test           # Go tests and the web client's unit tests
+make check          # vet, tests and a gofmt check, as CI runs them
+make build          # rebuild the web client and the binary
+cd web && npm run dev   # the web client with live reload, against `hhf serve`
+```
+
+`internal/web/dist` is committed, so `go build` works without Node; rebuild
+it with `make build-web` after changing anything under `web/`.
