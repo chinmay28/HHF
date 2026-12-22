@@ -552,6 +552,9 @@ func TestStaticAndGuide(t *testing.T) {
 	if _, _, hdr = c.raw("GET", "/sw.js", ""); hdr.Get("Cache-Control") != "no-cache" {
 		t.Errorf("the service worker must be revalidated: %v", hdr.Get("Cache-Control"))
 	}
+	if _, body, hdr = c.raw("GET", "/manifest.webmanifest", ""); body != "{}" || hdr.Get("Content-Type") != "application/manifest+json" {
+		t.Errorf("manifest = %q as %q", body, hdr.Get("Content-Type"))
+	}
 	for _, missing := range []string{"/assets/gone.js", "/favicon.ico"} {
 		if status, _, _ := c.raw("GET", missing, ""); status != http.StatusNotFound {
 			t.Errorf("%s = %d", missing, status)

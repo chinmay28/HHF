@@ -87,9 +87,11 @@ export function FileButton({ children, accept, onText, disabled, className = 'pl
   )
 }
 
-export function Field({ label, hint, children, wide }) {
+// Field is a labelled control. `wide` takes the whole row of a form and
+// `double` two columns, for a control whose text needs the room.
+export function Field({ label, hint, children, wide, double }) {
   return (
-    <label className={wide ? 'wide' : undefined}>
+    <label className={wide ? 'wide' : double ? 'double' : undefined}>
       {label}
       {children}
       {hint && <span className="hint">{hint}</span>}

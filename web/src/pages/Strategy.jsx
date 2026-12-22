@@ -309,7 +309,7 @@ function Rebalance({ s, asOf }) {
         <span className="sub">Orders that would bring the account to a target at the latest prices on file. Nothing is recorded; enter the fills on the Trades page.</span>
       </div>
       <div className="form">
-        <Field label="Target">
+        <Field label="Target" double>
           <select value={choice} onChange={(e) => setChoice(e.target.value)}>
             {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
@@ -320,26 +320,29 @@ function Rebalance({ s, asOf }) {
       </div>
       <Status action={act} />
       {plan && plan.problem && <Notice level="warn">{plan.problem}</Notice>}
-      {plan && !plan.problem && (
+      {plan && !plan.problem && plan.plan.investable <= 0 && (
+        <p className="muted">There is nothing to invest yet. Record a deposit on the Trades page and the orders appear here.</p>
+      )}
+      {plan && !plan.problem && plan.plan.investable > 0 && (
         <>
           <p className="sub">Target: {weights(plan.target)} of {money(plan.plan.investable)} to invest.</p>
           <div className="scroll">
             <table>
-              <thead><tr><th>Fund</th><th>Now</th><th>Target</th><th>Trade</th><th>Shares</th><th>Price</th><th>Est. tax</th></tr></thead>
+              <thead><tr><th>Fund</th><th>Trade</th><th>Shares</th><th>Price</th><th>Now</th><th>Target</th><th>Est. tax</th></tr></thead>
               <tbody>
                 {plan.lines.map((l) => (
                   <tr key={l.symbol}>
                     <td><b>{l.symbol}</b>{l.wash && <> <span className="badge bad">wash risk</span></>}</td>
-                    <td>{money(l.current)}</td>
-                    <td>{money(l.target)} <span className="muted">({points(l.weight, 1)})</span></td>
                     <td>{Math.abs(l.delta) < 0.005 ? '–' : <b>{l.delta > 0 ? 'Buy' : 'Sell'} {money(Math.abs(l.delta))}</b>}</td>
                     <td>{l.price ? num(Math.abs(l.shares), 4) : '–'}</td>
                     <td>{l.price ? money(l.price) : 'no price'}</td>
+                    <td>{money(l.current)}</td>
+                    <td>{money(l.target)} <span className="muted">({points(l.weight, 1)})</span></td>
                     <td>{l.delta < 0 ? money(l.tax) : '–'}{l.disallowed ? <div className="sub">{money(l.disallowed)} loss deferred</div> : null}</td>
                   </tr>
                 ))}
                 <tr className="total">
-                  <td>Total</td><td /><td /><td>Buy {money(plan.plan.buys)} · Sell {money(plan.plan.sells)}</td><td /><td /><td>{money(plan.tax)}</td>
+                  <td>Total</td><td>Buy {money(plan.plan.buys)} · Sell {money(plan.plan.sells)}</td><td /><td /><td /><td /><td>{money(plan.tax)}</td>
                 </tr>
               </tbody>
             </table>

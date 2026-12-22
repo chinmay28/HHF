@@ -856,6 +856,11 @@ func (s *server) static() http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
+		// Go does not know this extension, and with sniffing turned off a
+		// browser is told the app's manifest is plain text.
+		if strings.HasSuffix(name, ".webmanifest") {
+			w.Header().Set("Content-Type", "application/manifest+json")
+		}
 		files.ServeHTTP(w, r)
 	})
 }
