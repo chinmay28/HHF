@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's foreground: "HHF" over a line that rises.
+
+     Drawn on the 108dp adaptive-icon canvas and kept inside the 66dp circle
+     in its middle, which is all a launcher promises to show whatever shape
+     it cuts icons to. The letters are plain bars, 5dp thick, 22dp tall. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- H -->
+    <path
+        android:fillColor="#FFF6D298"
+        android:pathData="M27.5,36h5v8.5h5v-8.5h5v22h-5v-8.5h-5v8.5h-5z" />
+    <!-- H -->
+    <path
+        android:fillColor="#FFF6D298"
+        android:pathData="M47.5,36h5v8.5h5v-8.5h5v22h-5v-8.5h-5v8.5h-5z" />
+    <!-- F -->
+    <path
+        android:fillColor="#FFF6D298"
+        android:pathData="M67.5,36h13v5h-8v4h6.5v5h-6.5v8h-5z" />
+    <!-- The rising line, ending in a dot where the portfolio is now. -->
+    <path
+        android:pathData="M29.5,72.5L42,67.5L52,70.5L74,63.5"
+        android:strokeColor="#FFF6D298"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#FFF6D298"
+        android:pathData="M77,62.6m-3.4,0a3.4,3.4 0,1 1,6.8 0a3.4,3.4 0,1 1,-6.8 0" />
+</vector>

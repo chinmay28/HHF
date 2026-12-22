@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the folder a file is put in to be shown by another app (the
+     investor guide, in a PDF viewer). -->
+<paths>
+    <cache-path name="opened" path="opened/" />
+</paths>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light, and dark from values-night; the page inside the web view
+         follows the same setting by itself. The system bars are teal in
+         both: each screen draws edge to edge, leaves the window's teal
+         background showing behind the bars, and asks for light bar icons
+         (see MainActivity). -->
+    <style name="Theme.HHF" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hhf_teal</item>
+        <item name="colorOnPrimary">@color/hhf_gold</item>
+        <item name="colorSecondary">@color/hhf_teal</item>
+        <item name="android:windowBackground">@color/hhf_teal</item>
+    </style>
+</resources>
