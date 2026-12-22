@@ -254,8 +254,10 @@ func alerts(d *Derived, o Overview, res paper.Result, oldestPrice day.Day) []Ale
 				Text: "The " + p.Date.String() + " month-end keeps " + string(p.Model) + " (gap " + gapText(p.Gap) + "). Nothing to trade" + at + "."})
 		}
 	} else if o.Empty {
-		out = append(out, Alert{Level: "info", Page: "strategy",
-			Text: "Nothing is invested yet. " + string(res.Next) + " is selected; its adopted target is " + weightsText(o.Active.Target) + "."})
+		// An account can be funded on any day: the target in force is the
+		// one to buy.
+		out = append(out, Alert{Level: "info", Page: "rebalance",
+			Text: "Nothing is invested yet. " + string(res.Next) + " is selected: to start now, record a deposit and buy its target, " + weightsText(o.Active.Target) + "."})
 	}
 
 	// WeeklyRatio's four-weekly review, once its signal is final.

@@ -16,7 +16,8 @@ import (
 type Governance struct {
 	// Launch is the first transaction's date, or zero before there is one.
 	Launch day.Day `json:"launch"`
-	// Months counts the launch month as month one.
+	// Months counts the months of the review so far, the first whole one as
+	// month one: see reviewStart.
 	Months   int `json:"months"`
 	Switches int `json:"switches"`
 	// ReviewBy is the month-end close of the 36th month.
@@ -62,16 +63,31 @@ var reviewChecks = []struct{ key, tests string }{
 	{KeyCPIGuided, "Switching between models, with the stock mix held the same."},
 }
 
+// reviewStart is the first day of the first month that counts toward the
+// 36: the launch month when the account was funded by that month's first
+// session, as in the guide's January 4, 2027 launch (review at the December
+// 2029 month-end), and otherwise the month after. An account funded in the
+// middle of December 2026 is therefore reviewed on the same date, after 36
+// whole months, not a part-month early.
+func reviewStart(launch day.Day) day.Day {
+	y, m, _ := launch.Date()
+	if market.OnOrAfter(launch) > market.MonthOpen(launch) {
+		m++
+	}
+	return day.Of(y, m, 1)
+}
+
 func buildGovernance(doc store.Doc, d *Derived, res paper.Result, asOf day.Day) Governance {
 	g := Governance{Launch: launchDate(doc), Checks: []Check{}}
 	if g.Launch.IsZero() || g.Launch > asOf {
 		g.Launch = 0
 		return g
 	}
-	ly, lm, _ := g.Launch.Date()
+	first := reviewStart(g.Launch)
+	fy, fm, _ := first.Date()
 	ay, am, _ := asOf.Date()
-	g.Months = (ay-ly)*12 + int(am) - int(lm) + 1
-	g.ReviewBy = market.MonthClose(day.Of(ly, lm+reviewMonths-1, 1))
+	g.Months = max((ay-fy)*12+int(am)-int(fm)+1, 0)
+	g.ReviewBy = market.MonthClose(day.Of(fy, fm+reviewMonths-1, 1))
 
 	// A switch is complete once its open has passed.
 	var fifth day.Day

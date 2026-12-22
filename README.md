@@ -39,6 +39,16 @@ Open <http://127.0.0.1:8127>, then:
    strategy and the funds, and **Strategy** says which model is selected and
    what to hold.
 
+**Starting on a day other than January 4.** The guide plans the first
+purchase for the January 4, 2027 open, but the app does not assume it. Whenever
+you fund the account, Home and Strategy show the model selected and the target
+in force that day; record the deposit and **Strategy → Rebalance** turns it
+into orders. The paper portfolios on Compare begin on your first day, and the
+36-month review counts whole months, so an account begun in December 2026 is
+reviewed at the December 2029 month-end, as the guide's is. The next month-end
+decision then applies to you like any other: if it selects the other model,
+that is a second set of trades at the next month's first open.
+
 Come back after each trading day the rules run on — Home's alerts name the
 date and what is missing — and fetch or enter that session's prices.
 
