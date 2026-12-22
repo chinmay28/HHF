@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, bridge, openGuide, setUnauthorizedHandler } from './api.js'
-import { AppContext } from './hooks.js'
+import { AppContext, useAutoFetch } from './hooks.js'
 import { today } from './format.js'
 import Dashboard from './pages/Dashboard.jsx'
 import Trades from './pages/Trades.jsx'
@@ -64,6 +64,7 @@ export default function App() {
   }, [])
 
   const changed = useCallback(() => setVersion((v) => v + 1), [])
+  const fetched = useAutoFetch(Boolean(session && session.signedIn && session.canFetch), changed)
   const ctx = useMemo(
     () => ({ asOf, version, changed, session, reloadSession: loadSession }),
     [asOf, version, changed, session, loadSession],
@@ -115,6 +116,7 @@ export default function App() {
         <View />
         <p className="sub foot">
           HHF2026 is a personal, rules-based strategy, not investment or tax advice. Model results are paper results.
+          {fetched ? ` ${fetched}` : ''}
           {' '}hhf {session.version}{bridge() && bridge().appVersion ? ` · app ${bridge().appVersion()}` : ''}
         </p>
       </main>

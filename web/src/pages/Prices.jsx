@@ -29,6 +29,7 @@ export default function Prices() {
     const from = [...new Set(r.results.filter((x) => !x.error && x.source).map((x) => x.source))]
     return `Fetched ${date(r.from)} to ${date(r.to)}${from.length ? ` from ${from.join(' and ')}` : ''}: ${changed} price${changed === 1 ? '' : 's'} new or changed.`
       + (failed.length ? ` Could not fetch ${failed.map((x) => x.symbol).join(', ')}.` : '')
+      + (r.cpi ? (r.cpi.error ? ` CPI could not be fetched: ${r.cpi.error}.` : r.cpi.changed ? ` CPI: ${r.cpi.changed} month${r.cpi.changed === 1 ? '' : 's'} added from ${r.cpi.source}.` : '') : '')
   })
   const importLog = (text) => act.run(async () => {
     const r = await api.upload('/api/observations/import', text)

@@ -217,9 +217,12 @@ func TestServeWithAPasswordSetInSettings(t *testing.T) {
 			}
 		}
 	}
+	// One connection per request: a spare connection the default client
+	// dials and never uses would hold the server's shutdown up for seconds.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	status := func(method, url, body string) int {
 		req, _ := http.NewRequest(method, url, strings.NewReader(body))
-		res, err := http.DefaultClient.Do(req)
+		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

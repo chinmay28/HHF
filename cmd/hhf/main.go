@@ -10,7 +10,9 @@
 // environment.
 //
 // Prices are fetched from a Tickers server if one answers at the address
-// given (by default this machine's port 8797), and otherwise from Yahoo.
+// given (by default this machine's port 8797), and otherwise from Yahoo;
+// the monthly CPI comes from the Bureau of Labor Statistics. The app asks
+// for both when it opens and every half hour while it stays open.
 //
 // No password is asked for unless the investor sets one in the app's
 // Settings; it is kept beside the data file (package auth). HHF_PASSWORD
@@ -37,6 +39,7 @@ import (
 
 	"github.com/chinmay28/HHF/docs"
 	"github.com/chinmay28/HHF/internal/auth"
+	"github.com/chinmay28/HHF/internal/cpi"
 	"github.com/chinmay28/HHF/internal/hostenv"
 	"github.com/chinmay28/HHF/internal/prices"
 	"github.com/chinmay28/HHF/internal/server"
@@ -262,6 +265,9 @@ func serve(ctx context.Context, o options, stdout io.Writer) error {
 	}
 	if !o.NoFetch {
 		cfg.Fetcher = o.sources()
+		// The index comes out once a month and the public service allows
+		// few requests a day, so it is asked a few times a day at most.
+		cfg.CPI = &cpi.Throttled{Source: cpi.BLS{}, Every: 6 * time.Hour}
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(o.Host, strconv.Itoa(o.Port)))
 	if err != nil {
