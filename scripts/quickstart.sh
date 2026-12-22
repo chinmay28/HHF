@@ -2,8 +2,8 @@
 #
 # HHF Portfolio — Linux quick-start installer.
 #
-# One command, run as root, installs the tracker as a systemd service at
-# http://127.0.0.1:8127:
+# One command, run as root, installs the tracker as a systemd service on port
+# 8127 of this machine, reachable from your network behind a password:
 #
 #   curl -fsSL https://raw.githubusercontent.com/chinmay28/HHF/main/scripts/quickstart.sh | sudo bash
 #
@@ -31,9 +31,9 @@
 # that checkout exactly as it stands, committed or not, and never pulls.
 #
 # Settings, all optional, given as environment variables after sudo
-# (curl … | sudo HOST=0.0.0.0 bash):
+# (curl … | sudo HOST=127.0.0.1 bash):
 #
-#   HOST            address to listen on (default: 127.0.0.1)
+#   HOST            address to listen on (default: 0.0.0.0, every interface)
 #   PORT            port to listen on    (default: 8127)
 #   HHF_REF         branch, tag or commit to build (default: main)
 #   HHF_REPO        git URL to build from (default: https://github.com/chinmay28/HHF.git)
@@ -45,15 +45,19 @@
 #
 # HOST, PORT, HHF_USER, HHF_PREFIX and HHF_DATA_DIR are remembered: on an
 # upgrade or an uninstall, one left unset keeps what the installed service
-# already uses.
+# already uses. In particular, an install made for this machine only stays
+# that way until HOST says otherwise.
 #
-# A NOTE ON HOST. The default keeps the tracker on this machine only, where it
-# needs no password. Any other address puts your record on the network, so the
-# server insists on a password: this script makes one up the first time, saves
-# it in $HHF_DATA_DIR/password (readable only by the service user), and tells
-# you how to read it. On plain http that password crosses the network in the
-# clear; put HTTPS in front (a reverse proxy, or a private network such as
-# Tailscale) before using it from anywhere you do not trust.
+# A NOTE ON HOST. The default listens on every interface, so the tracker can
+# be opened from your phone or another computer at http://<this machine>:8127.
+# That puts your record on the network, so the server insists on a password:
+# this script makes one up the first time, saves it in $HHF_DATA_DIR/password
+# (readable only by the service user), and tells you how to read it. To choose
+# your own, write it into that file and restart the service. On plain http the
+# password crosses the network in the clear, which is acceptable on a home
+# network you trust and nowhere else: put HTTPS in front (a reverse proxy, or
+# a private network such as Tailscale) before going further. HOST=127.0.0.1
+# keeps the tracker on this machine only, where it needs no password.
 
 set -euo pipefail
 
@@ -365,16 +369,27 @@ install_service() {
   echo
   if is_loopback "$HOST"; then
     log "HHF Portfolio is running at http://127.0.0.1:$PORT (this machine only)."
-    log "  From another computer: ssh -L $PORT:127.0.0.1:$PORT <this machine>, then open that address there."
-    log "  To put it on your network with a password, run this again with HOST=0.0.0.0 after sudo."
+    log "  To open it from your phone or another computer, behind a password,"
+    log "  run this again with HOST=0.0.0.0 after sudo."
   else
-    log "HHF Portfolio is running on port $PORT of $HOST, behind a password."
+    local shown="$HOST"
+    case "$HOST" in
+      0.0.0.0 | ::)
+        # The address other devices would use, if the machine has one.
+        shown="$(hostname -I 2>/dev/null | cut -d ' ' -f 1 || true)"
+        [ -n "$shown" ] || shown='<this machine>'
+        ;;
+    esac
+    log "HHF Portfolio is running at http://$shown:$PORT, behind a password."
     if [ "$made_password" = 1 ]; then
       log "  A password was made for it. Read it with: sudo cat $PASS_FILE"
     else
       log "  The password is in $PASS_FILE (sudo cat $PASS_FILE)."
     fi
-    log "  On plain http the password crosses the network in the clear: put HTTPS in front."
+    log "  To choose your own, write it into that file and: sudo systemctl restart $SERVICE"
+    log "  On plain http the password crosses the network in the clear: fine on a home"
+    log "  network you trust; put HTTPS in front before going further."
+    log "  For this machine only, with no password: run this again with HOST=127.0.0.1 after sudo."
   fi
   log "  Record:    $DATA_DIR/hhf.json"
   log "  Logs:      journalctl -u $SERVICE -f"
@@ -403,7 +418,7 @@ main() {
   prior_bin="$(unit_value ExecStart)"
   prior_bin="${prior_bin%% *}"
   prior_data="$(unit_value HHF_DATA)"
-  HOST="$(settle HOST "${HOST:-}" "$(unit_value HHF_HOST)" 127.0.0.1)"
+  HOST="$(settle HOST "${HOST:-}" "$(unit_value HHF_HOST)" 0.0.0.0)"
   PORT="$(settle PORT "${PORT:-}" "$(unit_value HHF_PORT)" 8127)"
   SVC_USER="$(settle HHF_USER "${HHF_USER:-}" "$(unit_value User)" hhf)"
   PREFIX="$(settle HHF_PREFIX "${HHF_PREFIX:-}" "${prior_bin%/bin/hhf}" /opt/hhf)"
