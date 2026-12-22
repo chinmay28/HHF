@@ -40,7 +40,9 @@ type Plan struct {
 // of the target's funds has a target of zero and is sold. Orders are listed
 // in the guide's fund order, other holdings after, with one line per symbol
 // held or targeted. Each target is rounded to the cent, and the targets never
-// add up to more than Investable.
+// add up to more than Investable: gold gives back any cent the rounding
+// adds, as in the guide's example (page 4), or the largest target if no
+// gold is held.
 func Rebalance(holdings map[string]dec.D, cash dec.D, target Weights, reserve dec.D) Plan {
 	var total dec.D
 	for _, v := range holdings {
@@ -62,7 +64,7 @@ func Rebalance(holdings map[string]dec.D, cash dec.D, target Weights, reserve de
 	symbols = append(symbols, others...)
 
 	var targeted dec.D
-	largest := -1
+	largest, gold := -1, -1
 	for _, s := range symbols {
 		w := target.Of(s)
 		cur := holdings[s]
@@ -75,13 +77,20 @@ func Rebalance(holdings map[string]dec.D, cash dec.D, target Weights, reserve de
 		if largest < 0 || o.Target > p.Orders[largest].Target {
 			largest = len(p.Orders)
 		}
+		if s == "GLD" {
+			gold = len(p.Orders)
+		}
 		p.Orders = append(p.Orders, o)
 	}
 	// Rounding each target to the cent can put their sum a cent or two over
-	// what there is to invest. The largest target gives those cents back, so
-	// the plan never spends money the account does not have.
+	// what there is to invest. One target gives those cents back, so the
+	// plan never spends money the account does not have.
 	if over := targeted - p.Investable; over > 0 && largest >= 0 {
-		p.Orders[largest].Target -= over
+		from := largest
+		if gold >= 0 && p.Orders[gold].Target >= over {
+			from = gold
+		}
+		p.Orders[from].Target -= over
 		targeted -= over
 	}
 	for i := range p.Orders {

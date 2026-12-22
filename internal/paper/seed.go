@@ -182,7 +182,7 @@ func (s Seed) Validate() error {
 		}
 	}
 	for _, w := range []Vec{s.Adopted2, s.Adopted4, s.W4} {
-		if msg := w.Weights().Check(); msg != "" {
+		if msg := w.Weights().CheckModel(); msg != "" {
 			return errors.New("a target in the snapshot is unsound: " + msg)
 		}
 	}

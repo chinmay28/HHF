@@ -465,6 +465,11 @@ func TestStrategyEndpoints(t *testing.T) {
 	if v["changed"] != false || v["adopted"].(float64) != 75.904 || v["target"].(float64) < 71.89 || v["target"].(float64) > 71.90 {
 		t.Errorf("CPIGuided = %v", v)
 	}
+	// The model's own allocation keeps the stock funds equal; the one to
+	// invest in puts 70% of the stocks in QQQ.
+	if own, inv := v["weights"].(map[string]any), v["invest"].(map[string]any); own["VTI"].(float64) != 37.952 || inv["QQQ"].(float64) != 53.1328 || inv["VTI"].(float64) != 22.7712 || inv["GLD"] != own["GLD"] {
+		t.Errorf("CPIGuided weights = %v, invest %v", own, inv)
+	}
 	if status, _ := c.do("POST", "/api/calc/cpiguided", `{"ratio":0,"mean":1}`); status != http.StatusBadRequest {
 		t.Errorf("zero ratio = %d", status)
 	}
@@ -474,16 +479,19 @@ func TestStrategyEndpoints(t *testing.T) {
 	if w["VTI"].(float64) != 45 || w["GLD"].(float64) != 5 || w["BOXX"].(float64) != 5 || w["TLT"].(float64) != 0 {
 		t.Errorf("WeeklyRatio = %v", q)
 	}
+	if inv := q["invest"].(map[string]any); inv["VTI"].(float64) != 27 || inv["QQQ"].(float64) != 63 || inv["GLD"].(float64) != 5 || inv["BOXX"].(float64) != 5 {
+		t.Errorf("WeeklyRatio to invest = %v", inv)
+	}
 
-	// Page 10: $20,000 of cash into 45/45/5/0/5.
+	// Page 10: $20,000 of cash into 90% stocks, 5% gold and 5% BOXX.
 	c.mustOK("POST", "/api/txns", `{"txns":[{"date":"2027-01-04","kind":"deposit","amount":20000}]}`)
 	r := c.mustOK("POST", "/api/rebalance", `{"asOf":"2027-01-04"}`)
 	lines := r["lines"].([]any)
-	if len(lines) != 4 || lines[0].(map[string]any)["delta"].(float64) != 9000 || lines[2].(map[string]any)["delta"].(float64) != 1000 {
+	if len(lines) != 4 || lines[0].(map[string]any)["delta"].(float64) != 5400 || lines[1].(map[string]any)["delta"].(float64) != 12600 || lines[2].(map[string]any)["delta"].(float64) != 1000 {
 		t.Errorf("rebalance = %v", r)
 	}
-	r = c.mustOK("POST", "/api/rebalance", `{"asOf":"2027-01-04","reserve":200,"target":{"VTI":40,"QQQ":40,"GLD":20,"TLT":0,"BOXX":0}}`)
-	if r["plan"].(map[string]any)["investable"].(float64) != 19800 {
+	r = c.mustOK("POST", "/api/rebalance", `{"asOf":"2027-01-04","reserve":200,"target":{"VTI":24,"QQQ":56,"GLD":20,"TLT":0,"BOXX":0}}`)
+	if r["plan"].(map[string]any)["investable"].(float64) != 19800 || r["problem"] != nil {
 		t.Errorf("rebalance with a reserve = %v", r["plan"])
 	}
 	if status, _ := c.do("POST", "/api/rebalance", `{"reserve":-5}`); status != http.StatusBadRequest {

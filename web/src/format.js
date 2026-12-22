@@ -69,9 +69,12 @@ export function num(v, places = 2) {
   return (v < 0 && s !== '0' ? '−' : '') + s
 }
 
+// fixed writes a number with exactly `places` decimals. A value that rounds
+// to zero has no sign.
 export function fixed(v, places) {
   if (!isNum(v)) return '–'
-  return (v < 0 ? '−' : '') + Math.abs(v).toFixed(places)
+  const s = Math.abs(v).toFixed(places)
+  return (v < 0 && Number(s) !== 0 ? '−' : '') + s
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']

@@ -9,10 +9,10 @@ import (
 	"github.com/chinmay28/HHF/internal/strategy"
 )
 
-// Governance is the review the manual asks to be fixed before investing
-// (section 13; guide, page 21): look again at whether switching earns its
-// keep at the earlier of 36 months or five completed model changes, by
-// comparing the account with CPIGuided alone begun on the same day.
+// Governance is the review the guide asks to be fixed before investing
+// (page 21): look again at whether the strategy earns its keep at the
+// earlier of 36 months or five completed model changes, by comparing the
+// account with simpler portfolios begun on the same day.
 type Governance struct {
 	// Launch is the first transaction's date, or zero before there is one.
 	Launch day.Day `json:"launch"`
@@ -24,20 +24,29 @@ type Governance struct {
 	Due      bool    `json:"due"`
 	Reason   string  `json:"reason,omitempty"`
 
-	// The comparison so far. HasBenchmark is false until the models have
-	// been run from the launch date. Account and Benchmark are time-weighted
-	// returns over the same span, ending BenchmarkAsOf, and Lead is the
-	// account's less the benchmark's.
-	HasBenchmark  bool    `json:"hasBenchmark"`
-	BenchmarkAsOf day.Day `json:"benchmarkAsOf,omitempty"`
-	Account       float64 `json:"account"`
-	Benchmark     float64 `json:"benchmark"`
-	Lead          float64 `json:"lead"`
-	// Status, once the review is due, is the manual's: "retain" if the
-	// account is ahead, "simplify" if it ties or trails, and "pending" if
-	// the comparison cannot be made yet. It is a recommendation to weigh,
+	// Checks are the comparisons so far, the deciding one first. It is
+	// empty until the models have been run from the launch date.
+	Checks []Check `json:"checks"`
+	// Status, once the review is due, is the guide's answer to the first
+	// check: "retain" if the account is ahead of CPIGuided alone with equal
+	// stock weights, "simplify" if it ties or trails, and "pending" if the
+	// comparison cannot be made yet. It is a recommendation to weigh,
 	// before taxes, and nothing here acts on it.
 	Status string `json:"status,omitempty"`
+}
+
+// Check compares the account with one paper portfolio begun from cash on
+// the same day. Account and Benchmark are time-weighted returns over the
+// same span, ending AsOf, and Lead is the account's less the benchmark's.
+type Check struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	// Tests says what trailing this portfolio would call into question.
+	Tests     string  `json:"tests"`
+	AsOf      day.Day `json:"asOf"`
+	Account   float64 `json:"account"`
+	Benchmark float64 `json:"benchmark"`
+	Lead      float64 `json:"lead"`
 }
 
 const (
@@ -45,8 +54,16 @@ const (
 	reviewSwitches = 5
 )
 
+// reviewChecks are the portfolios the review compares the account with
+// (page 21), the deciding one first.
+var reviewChecks = []struct{ key, tests string }{
+	{KeyCPIGuidedEqual, "The whole strategy. If the account ties or trails this, review a move to this simpler rule."},
+	{KeyOriginal, "The 70/30 stock mix. If the account trails this, review whether to restore equal stock weights."},
+	{KeyCPIGuided, "Switching between models, with the stock mix held the same."},
+}
+
 func buildGovernance(doc store.Doc, d *Derived, res paper.Result, asOf day.Day) Governance {
-	g := Governance{Launch: launchDate(doc)}
+	g := Governance{Launch: launchDate(doc), Checks: []Check{}}
 	if g.Launch.IsZero() || g.Launch > asOf {
 		g.Launch = 0
 		return g
@@ -76,17 +93,23 @@ func buildGovernance(doc store.Doc, d *Derived, res paper.Result, asOf day.Day) 
 	}
 
 	points := perf.Series(d.Book, d.Prices, asOf)
-	for _, c := range perf.Compare(points, d.Market, perf.Options{Fresh: freshLevels(res)}) {
-		if c.Key == "CPIGuided-fresh" {
-			g.HasBenchmark = true
-			g.BenchmarkAsOf, g.Account, g.Benchmark, g.Lead = c.AsOf, c.Account, c.Return, c.Lead
+	curves := map[string]perf.Curve{}
+	for _, c := range perf.Compare(points, d.Market, perf.Options{Models: fundedModels(doc, res)}) {
+		curves[c.Key] = c
+	}
+	for _, rc := range reviewChecks {
+		if c, ok := curves[rc.key]; ok {
+			g.Checks = append(g.Checks, Check{
+				Key: c.Key, Label: c.Label, Tests: rc.tests,
+				AsOf: c.AsOf, Account: c.Account, Benchmark: c.Return, Lead: c.Lead,
+			})
 		}
 	}
 	if g.Due {
 		switch {
-		case !g.HasBenchmark:
+		case len(g.Checks) == 0:
 			g.Status = "pending"
-		case g.Lead > 0:
+		case g.Checks[0].Lead > 0:
 			g.Status = "retain"
 		default:
 			g.Status = "simplify"

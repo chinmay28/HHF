@@ -3,10 +3,13 @@
 // arithmetic of a rebalance.
 //
 // Every function here is a pure calculation on inputs the caller supplies,
-// following the 2027 investor guide (docs/HHF2026-CPIGuided-WeeklyRatio.pdf);
+// following the 2027 investor guide (docs/HHF2026-QQQ70-VTI30-Investor-Guide.pdf);
 // the page each rule comes from is cited where it is implemented. The package
-// does not simulate the two paper accounts: their values come from the
-// guide's own tracker and are recorded as Decisions.
+// does not simulate the paper accounts; the paper package does.
+//
+// A model's target divides its stock allocation equally between VTI and
+// QQQ, and that is what its paper account holds. The investment portfolio
+// holds the same stock total as 70% QQQ and 30% VTI: see Invest.
 package strategy
 
 import (
@@ -62,8 +65,8 @@ func (w Weights) Of(symbol string) float64 {
 // Stocks returns the combined stock weight.
 func (w Weights) Stocks() float64 { return w.VTI + w.QQQ }
 
-// Check applies the guide's audit checks to a target (page 23): the weights
-// sum to 100, the two stock weights match, and TLT and BOXX are not both
+// Check applies the audit checks every target must pass (page 23): no
+// weight is negative, the weights sum to 100, and TLT and BOXX are not both
 // held. It returns what is wrong, or "" for a sound target.
 func (w Weights) Check() string {
 	for _, v := range []float64{w.VTI, w.QQQ, w.GLD, w.TLT, w.BOXX} {
@@ -74,16 +77,64 @@ func (w Weights) Check() string {
 	switch {
 	case math.Abs(w.Sum()-100) > 1e-6:
 		return "the weights do not sum to 100%"
-	case math.Abs(w.VTI-w.QQQ) > 1e-6:
-		return "the VTI and QQQ weights differ"
 	case w.TLT > 0 && w.BOXX > 0:
 		return "TLT and BOXX are both held"
 	}
 	return ""
 }
 
-// SplitStocks is CPIGuided's allocation for a stock target: half of it in
-// each stock fund and the rest in gold (page 6).
+// CheckModel is Check for a model's own target, the one its paper account
+// holds: the two stock funds must also have equal weights (page 23).
+func (w Weights) CheckModel() string {
+	if msg := w.Check(); msg != "" {
+		return msg
+	}
+	if math.Abs(w.VTI-w.QQQ) > 1e-6 {
+		return "the VTI and QQQ weights differ"
+	}
+	return ""
+}
+
+// CheckInvest is Check for a target of the investment portfolio: QQQ must
+// be 70% of the stock allocation and VTI 30% (page 23).
+func (w Weights) CheckInvest() string {
+	if msg := w.Check(); msg != "" {
+		return msg
+	}
+	if math.Abs(w.QQQ-QQQShare*w.Stocks()) > 1e-6 {
+		return "the stock allocation is not 70% QQQ and 30% VTI"
+	}
+	return ""
+}
+
+// QQQShare is the part of the stock allocation the investment portfolio
+// puts in QQQ; the rest is VTI (page 2). The two paper accounts that choose
+// the model keep the stock funds equal, and that does not change.
+const QQQShare = 0.70
+
+// Invest turns a model's target into the investment portfolio's (page 2):
+// the same stock total with 70% of it in QQQ and 30% in VTI, and gold and
+// the defensive funds at the model's own weights. A 70% stock target
+// becomes 49% QQQ and 21% VTI.
+func Invest(model Weights) Weights {
+	return model.WithQQQ(QQQShare)
+}
+
+// WithQQQ returns the target with its stock allocation divided so that the
+// given fraction of it is QQQ. WithQQQ(0.5) is a model's own target.
+func (w Weights) WithQQQ(share float64) Weights {
+	stocks := w.Stocks()
+	w.QQQ = roundWeight(share * stocks)
+	w.VTI = roundWeight(stocks - w.QQQ)
+	return w
+}
+
+// roundWeight drops the binary noise a product like 0.7 × 45 carries, so
+// that a weight reads 31.5 and not 31.499999999999996.
+func roundWeight(v float64) float64 { return math.Round(v*1e9) / 1e9 }
+
+// SplitStocks is CPIGuided's own allocation for a stock target: half of it
+// in each stock fund and the rest in gold (page 6).
 func SplitStocks(stockPct float64) Weights {
 	return Weights{VTI: stockPct / 2, QQQ: stockPct / 2, GLD: 100 - stockPct}
 }
@@ -122,7 +173,10 @@ type CPIGuidedResult struct {
 	// reaches the hurdle, otherwise the prior one. Changed says which.
 	Adopted float64 `json:"adopted"`
 	Changed bool    `json:"changed"`
+	// Weights is the model's own allocation for Adopted, with the stock
+	// funds equal, and Invest the investment portfolio's.
 	Weights Weights `json:"weights"`
+	Invest  Weights `json:"invest"`
 }
 
 // CPIGuidedTarget applies the monthly rule (page 6):
@@ -147,6 +201,7 @@ func CPIGuidedTarget(in CPIGuidedInputs) CPIGuidedResult {
 		r.Changed = true
 	}
 	r.Weights = SplitStocks(r.Adopted)
+	r.Invest = Invest(r.Weights)
 	return r
 }
 
@@ -239,7 +294,8 @@ func BondsQualify(weeklyTLT []float64) (qualifies, ok bool) {
 // WeeklyRatioTarget builds the week's allocation (page 7). Gold is 10 points
 // for each active step. When stocks are weak, gold is at least 5 points and
 // another 5 go to TLT if bonds qualify, otherwise to BOXX. What remains is
-// split equally between VTI and QQQ.
+// split equally between VTI and QQQ: this is the model's own target, and
+// Invest gives the investment portfolio's.
 func WeeklyRatioTarget(f Flags, stocksWeak, bondsQualify bool) Weights {
 	w := Weights{GLD: 10 * float64(f.Count())}
 	if stocksWeak {

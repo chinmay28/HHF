@@ -63,8 +63,8 @@ type Holding struct {
 	Basis          dec.D   `json:"basis"`
 	Gain           dec.D   `json:"gain"`
 	// Weight is the holding's share of the whole account, cash included, in
-	// percent; Target is the active model's weight; Drift is Weight less
-	// Target.
+	// percent; Target is the active model's weight for it in the
+	// investment portfolio; Drift is Weight less Target.
 	Weight float64 `json:"weight"`
 	Target float64 `json:"target"`
 	Drift  float64 `json:"drift"`
@@ -242,13 +242,13 @@ func alerts(d *Derived, o Overview, res paper.Result, oldestPrice day.Day) []Ale
 		switch {
 		case o.Empty:
 			out = append(out, Alert{Level: "action", Page: "rebalance",
-				Text: "First purchase" + at + ": " + string(p.Model) + " is selected. Its target is " + weightsText(p.Target) + "."})
+				Text: "First purchase" + at + ": " + string(p.Model) + " is selected. Its target is " + weightsText(p.Invest) + "."})
 		case p.Action == paper.Switch:
 			out = append(out, Alert{Level: "action", Page: "rebalance",
-				Text: "Switch to " + string(p.Model) + at + ", by " + gapText(p.Gap) + ". Reset to " + weightsText(p.Target) + "."})
+				Text: "Switch to " + string(p.Model) + at + ", by " + gapText(p.Gap) + ". Reset to " + weightsText(p.Invest) + "."})
 		case p.Action == paper.Rebalance:
 			out = append(out, Alert{Level: "action", Page: "rebalance",
-				Text: "CPIGuided adopted a new target at the " + p.Date.String() + " close. Rebalance to " + weightsText(p.Target) + at + "."})
+				Text: "CPIGuided adopted a new target at the " + p.Date.String() + " close. Rebalance to " + weightsText(p.Invest) + at + "."})
 		default:
 			out = append(out, Alert{Level: "info", Page: "strategy",
 				Text: "The " + p.Date.String() + " month-end keeps " + string(p.Model) + " (gap " + gapText(p.Gap) + "). Nothing to trade" + at + "."})
@@ -263,10 +263,10 @@ func alerts(d *Derived, o Overview, res paper.Result, oldestPrice day.Day) []Ale
 		switch rd.Model {
 		case strategy.WeeklyRatio:
 			out = append(out, Alert{Level: "action", Page: "rebalance",
-				Text: "WeeklyRatio's target changes at the " + rd.Date.String() + " close. Rebalance to " + weightsText(rd.Target) + " then."})
+				Text: "WeeklyRatio's target changes at the " + rd.Date.String() + " close. Rebalance to " + weightsText(rd.Invest) + " then."})
 		case "":
 			out = append(out, Alert{Level: "info", Page: "strategy",
-				Text: "WeeklyRatio's target changes at the " + rd.Date.String() + " close, to " + weightsText(rd.Target) + ". Whether that is yours to trade depends on the month-end before it."})
+				Text: "WeeklyRatio's target changes at the " + rd.Date.String() + " close, to " + weightsText(rd.Invest) + ". Whether that is yours to trade depends on the month-end before it."})
 		}
 	}
 

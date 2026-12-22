@@ -195,20 +195,21 @@ func TestSimulateSaleSeesWashSales(t *testing.T) {
 	}
 }
 
-// Page 22: at $100,000 the 1.154-point lead is $1,154, which $2,214 of extra
-// short-term gain, or about $6,787 moved from long-term to short-term, uses up.
+// Page 22: at $100,000 the 0.354-point lead is $354, which about $680 of
+// extra short-term gain, or about $2,085 moved from long-term to short-term,
+// uses up.
 func TestBudget(t *testing.T) {
-	b := Budget(Default(), n("100000"), 0.01154)
-	if b.Lead != n("1154") {
+	b := Budget(Default(), n("100000"), 0.00354)
+	if b.Lead != n("354") {
 		t.Errorf("lead = %v", b.Lead)
 	}
-	if b.BreakEvenShortGain < n("2214") || b.BreakEvenShortGain > n("2216") {
-		t.Errorf("break-even short-term gain = %v, want about 2,214", b.BreakEvenShortGain)
+	if b.BreakEvenShortGain < n("679") || b.BreakEvenShortGain > n("680") {
+		t.Errorf("break-even short-term gain = %v, want about 680", b.BreakEvenShortGain)
 	}
-	if b.BreakEvenReclassified < n("6786") || b.BreakEvenReclassified > n("6789") {
-		t.Errorf("break-even reclassified = %v, want about 6,787", b.BreakEvenReclassified)
+	if b.BreakEvenReclassified < n("2082") || b.BreakEvenReclassified > n("2085") {
+		t.Errorf("break-even reclassified = %v, want about 2,085", b.BreakEvenReclassified)
 	}
-	zero := Budget(Profile{}, n("100000"), 0.01154)
+	zero := Budget(Profile{}, n("100000"), 0.00354)
 	if zero.BreakEvenShortGain != 0 || zero.BreakEvenReclassified != 0 {
 		t.Errorf("with no tax there is no break-even: %+v", zero)
 	}

@@ -5,7 +5,6 @@ import (
 
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/prices"
-	"github.com/chinmay28/HHF/internal/strategy"
 )
 
 // Curve is something to compare the account with, on the account's own
@@ -14,8 +13,9 @@ type Curve struct {
 	Key   string `json:"key"`
 	Label string `json:"label"`
 	// Kind is "fund" (one fund, distributions reinvested), "mix" (a fixed
-	// blend of funds, reset each January), or "model" (the strategy's paper
-	// accounts, known at the closes the models have been run through).
+	// blend of funds, reset each January), or "model" (one of the strategy's
+	// paper portfolios, known at the closes the models have been run
+	// through).
 	Kind   string         `json:"kind"`
 	Points []prices.Level `json:"points"`
 	// AsOf is the curve's last date. A model curve ends at the last close
@@ -48,31 +48,39 @@ type Options struct {
 	Funds []string
 	// Mixes are fixed blends, reset to their weights as each year begins.
 	Mixes []Mix
-	// Decisions are the paper accounts' values in date order; from them
-	// come CPIGuided, WeeklyRatio, their 50/50 blend and HHF2026 itself.
-	Decisions []strategy.Decision
-	// Fresh is the funding-date CPIGuided account's values (see
-	// paper.Options), 100 at the open it starts from.
-	Fresh []prices.Level
+	// Models are the strategy's paper portfolios, in the order to list them.
+	Models []Model
 }
 
-// DefaultOptions are the comparisons the guide asks for (pages 13 and 24):
-// the three funds, the two fixed mixes in its table, and the models.
-func DefaultOptions(decisions []strategy.Decision) Options {
+// Model is a paper portfolio to compare with: one that began from cash at
+// the account's first session, as the account did.
+type Model struct {
+	Key   string
+	Label string
+	// Base is what the portfolio was worth at the open it began from, and
+	// Values what it was worth at each close since, the first session's
+	// included, in date order.
+	Base   float64
+	Values []prices.Level
+}
+
+// DefaultOptions are the comparisons the guide asks for besides the models
+// (pages 13 and 24): the three funds and the two fixed mixes in its table.
+func DefaultOptions() Options {
 	return Options{
 		Funds: []string{"VTI", "QQQ", "GLD"},
 		Mixes: []Mix{
 			{Key: "mix-50-50", Label: "50% VTI / 50% QQQ", Weights: map[string]float64{"VTI": 0.5, "QQQ": 0.5}},
 			{Key: "mix-38-38-24", Label: "38% VTI / 38% QQQ / 24% GLD", Weights: map[string]float64{"VTI": 0.38, "QQQ": 0.38, "GLD": 0.24}},
 		},
-		Decisions: decisions,
 	}
 }
 
-// Compare builds each comparison that the data supports, models first. One
-// that lacks a price at the account's start, or a decision on or before it,
-// is left out rather than drawn from a later date, where it would not be a
-// like-for-like comparison.
+// Compare builds each comparison that the data supports, models first. A
+// fund that lacks a price at the account's start is left out rather than
+// drawn from a later date, where it would not be a like-for-like
+// comparison; the caller answers for the models having begun when the
+// account did.
 func Compare(points []Point, px prices.Book, opt Options) []Curve {
 	out := []Curve{}
 	if len(points) == 0 {
@@ -84,7 +92,7 @@ func Compare(points []Point, px prices.Book, opt Options) []Curve {
 		dates[i] = p.Date
 	}
 
-	out = append(out, modelCurves(points, opt.Decisions, opt.Fresh)...)
+	out = append(out, modelCurves(points, opt.Models)...)
 
 	aligned := map[string][]float64{}
 	fund := func(sym string) []float64 {
@@ -235,83 +243,28 @@ func accountReturn(points []Point, asOf day.Day) float64 {
 	return points[i-1].Index - 1
 }
 
-// modelCurves builds the strategy's paper curves from the paper accounts'
-// values. Each is based on the last close before the account's start (the
-// December 31 close, for a January 4 start), and has a point at each value
-// on record from there through the account's last close.
-//
-// HHF2026 follows whichever model was in force over each interval: the
-// selection made at a month-end governs from that close on. That makes it
-// the hybrid before the cost of a switch and its one-session lag. The blend
-// holds the two models equally and resets each January (guide, page 15).
-//
-// fresh, if given, is CPIGuided begun from cash at the account's own start
-// and scaled to 100 at that open: the benchmark the manual's review rule
-// measures the strategy against (section 13). It is drawn only if it
-// starts on the account's first day.
-func modelCurves(points []Point, decisions []strategy.Decision, fresh []prices.Level) []Curve {
-	start, end := points[0].Date, points[len(points)-1].Date
+// modelCurves draws the paper portfolios: growth of 1 from the open each
+// began at, at every close on record through the account's last.
+func modelCurves(points []Point, models []Model) []Curve {
+	end := points[len(points)-1].Date
 	var out []Curve
-
-	base := -1
-	var inForce strategy.Model
-	for i, d := range decisions {
-		if d.Date >= start {
-			break
+	for _, m := range models {
+		if !(m.Base > 0) {
+			continue
 		}
-		base = i
-		if d.Selected != "" {
-			inForce = d.Selected
-		}
-	}
-	if base >= 0 {
-		var dates []day.Day
-		var cpi, weekly, hhf []float64
-		level, defined := 1.0, true
-		for i := base; i < len(decisions) && decisions[i].Date <= end; i++ {
-			d := decisions[i]
-			if i > base {
-				prev := decisions[i-1]
-				switch inForce {
-				case strategy.CPIGuided:
-					level *= d.CPIGuided / prev.CPIGuided
-				case strategy.WeeklyRatio:
-					level *= d.WeeklyRatio / prev.WeeklyRatio
-				default:
-					defined = false // no selection on record yet
-				}
-			}
-			if d.Selected != "" {
-				inForce = d.Selected
-			}
-			dates = append(dates, d.Date)
-			cpi = append(cpi, d.CPIGuided/decisions[base].CPIGuided)
-			weekly = append(weekly, d.WeeklyRatio/decisions[base].WeeklyRatio)
-			hhf = append(hhf, level)
-		}
-		if len(dates) >= 2 {
-			if defined {
-				out = append(out, finish(Curve{Key: "HHF2026", Label: "HHF2026 on paper", Kind: "model"}, points, dates, hhf, false))
-			}
-			out = append(out,
-				finish(Curve{Key: "CPIGuided", Label: "CPIGuided", Kind: "model"}, points, dates, cpi, false),
-				finish(Curve{Key: "WeeklyRatio", Label: "WeeklyRatio", Kind: "model"}, points, dates, weekly, false),
-				finish(Curve{Key: "blend", Label: "50/50 strategy blend", Kind: "model"}, points, dates, blend(dates, [][]float64{cpi, weekly}, []float64{0.5, 0.5}), false),
-			)
-		}
-	}
-
-	if len(fresh) > 0 && fresh[0].Date == start {
 		var dates []day.Day
 		var values []float64
-		for _, l := range fresh {
+		for _, l := range m.Values {
 			if l.Date > end {
 				break
 			}
 			dates = append(dates, l.Date)
-			values = append(values, l.Value/100)
+			values = append(values, l.Value/m.Base)
 		}
-		out = append(out, finish(Curve{Key: "CPIGuided-fresh", Label: "CPIGuided from your start", Kind: "model"}, points, dates, values, false))
+		if len(dates) == 0 {
+			continue
+		}
+		out = append(out, finish(Curve{Key: m.Key, Label: m.Label, Kind: "model"}, points, dates, values, false))
 	}
 	return out
 }

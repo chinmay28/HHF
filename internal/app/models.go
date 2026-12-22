@@ -7,19 +7,21 @@ import (
 	"strings"
 
 	"github.com/chinmay28/HHF/internal/day"
+	"github.com/chinmay28/HHF/internal/market"
 	"github.com/chinmay28/HHF/internal/paper"
+	"github.com/chinmay28/HHF/internal/perf"
 	"github.com/chinmay28/HHF/internal/prices"
 	"github.com/chinmay28/HHF/internal/store"
 	"github.com/chinmay28/HHF/internal/strategy"
 )
 
-// Models runs the strategy's two paper accounts from the manual's snapshot
+// Models runs the strategy's paper accounts from the manual's snapshot
 // through a date, using the five funds' prices and the CPI levels on file.
-// The funding-date benchmark starts on the day of the first transaction.
+// The funded portfolios start on the day of the first transaction.
 func Models(doc store.Doc, asOf day.Day) paper.Result {
 	seed := paper.Default()
 	obs := paper.Observations(doc.Prices, seed.Date, asOf)
-	return paper.Replay(seed, obs, doc.CPI, asOf, paper.Options{Fresh: launchDate(doc)})
+	return paper.Replay(seed, obs, doc.CPI, asOf, paper.Options{Funded: launchDate(doc)})
 }
 
 // launchDate is the date of the earliest transaction, or zero if there is
@@ -35,7 +37,8 @@ func launchDate(doc store.Doc) day.Day {
 }
 
 // activeOf is the allocation the models say to follow: the model selected
-// for the next open and its adopted target.
+// for the next open and its adopted target, with the stock allocation
+// divided as the investment portfolio holds it.
 func activeOf(res paper.Result) strategy.Active {
 	a := strategy.Active{Model: res.Next}
 	for _, me := range res.MonthEnds {
@@ -45,32 +48,61 @@ func activeOf(res paper.Result) strategy.Active {
 	}
 	switch res.Next {
 	case strategy.CPIGuided:
-		a.Target = res.CPIGuidedTarget
+		a.ModelTarget = res.CPIGuidedTarget
 		for _, me := range res.MonthEnds {
 			if me.Adopted {
 				a.TargetAsOf = me.Date
 			}
 		}
 	case strategy.WeeklyRatio:
-		a.Target = res.WeeklyRatioTarget
+		a.ModelTarget = res.WeeklyRatioTarget
 		for _, c := range res.Cycles {
 			if c.Changed {
 				a.TargetAsOf = c.Date
 			}
 		}
 	}
+	a.Target = strategy.Invest(a.ModelTarget)
 	return a
 }
 
-// freshLevels is the funding-date benchmark as a series.
-func freshLevels(res paper.Result) []prices.Level {
-	var out []prices.Level
+// Keys of the paper portfolios in a comparison.
+const (
+	KeyHHF2026        = "HHF2026"
+	KeyOriginal       = "Original"
+	KeyCPIGuided      = "CPIGuided"
+	KeyWeeklyRatio    = "WeeklyRatio"
+	KeyCPIGuidedEqual = "CPIGuided-equal"
+)
+
+// fundedModels are the funded paper portfolios as things to compare the
+// account with, in the guide's order (page 13). There are none unless they
+// began at the account's own first session: begun later, because that
+// session's prices are not on file or it is before the snapshot, they would
+// not be a like-for-like comparison.
+func fundedModels(doc store.Doc, res paper.Result) []perf.Model {
+	launch := launchDate(doc)
+	if launch.IsZero() || res.Funded.IsZero() || res.Funded != market.OnOrAfter(launch) {
+		return nil
+	}
+	models := []perf.Model{
+		{Key: KeyHHF2026, Label: "HHF2026 on paper"},
+		{Key: KeyOriginal, Label: "Original HHF2026, 50/50 stocks"},
+		{Key: KeyCPIGuided, Label: "CPIGuided alone"},
+		{Key: KeyWeeklyRatio, Label: "WeeklyRatio alone"},
+		{Key: KeyCPIGuidedEqual, Label: "CPIGuided alone, 50/50 stocks"},
+	}
 	for _, m := range res.Marks {
-		if m.Fresh > 0 {
-			out = append(out, prices.Level{Date: m.Date, Value: m.Fresh})
+		f := m.Funded
+		if f == nil {
+			continue
+		}
+		for i, v := range []float64{f.HHF2026, f.Original, f.CPIGuided, f.WeeklyRatio, f.CPIGuidedEqual} {
+			models[i].Base = paper.FundedBase
+			models[i].Values = append(models[i].Values, prices.Level{Date: m.Date, Value: v})
 		}
 	}
-	return out
+	return models
 }
 
 // summary strips a result of its histories, for screens that only show
