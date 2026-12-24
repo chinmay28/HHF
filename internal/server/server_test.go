@@ -459,12 +459,15 @@ func TestPrices(t *testing.T) {
 	if src.got[0] != "VTI 2027-01-04 2027-01-08" {
 		t.Errorf("fetch asked for %v", src.got)
 	}
-	// With no symbols it fetches the five funds the models read and the
-	// two traded in place of QQQ and GLD, from where the models stopped
-	// (the day after the December 18 snapshot).
+	// With no symbols it fetches the five funds the models read, the two
+	// traded in place of QQQ and GLD and the three other momentum
+	// candidates. The models stopped at the December 18 snapshot, but the
+	// December 31 ranking reads 127 sessions and none of the candidates'
+	// are on file, so the range goes back to the first of them.
 	src.got = nil
 	c.mustOK("POST", "/api/prices/fetch", `{}`)
-	if len(src.got) != 7 || !strings.HasPrefix(src.got[4], "BOXX 2026-12-19") || !strings.HasPrefix(src.got[5], "QQQM ") || !strings.HasPrefix(src.got[6], "GLDM ") {
+	if len(src.got) != 10 || src.got[4] != "BOXX 2026-07-02 2027-01-08" || !strings.HasPrefix(src.got[5], "QQQM ") || !strings.HasPrefix(src.got[6], "GLDM ") ||
+		!strings.HasPrefix(src.got[7], "SOXX ") || !strings.HasPrefix(src.got[8], "XLK ") || !strings.HasPrefix(src.got[9], "QUAL ") {
 		t.Errorf("default fetch = %v", src.got)
 	}
 	if status, _ := c.do("POST", "/api/prices/fetch", `{"from":"2027-02-01","to":"2027-01-01"}`); status != http.StatusBadRequest {
@@ -535,7 +538,7 @@ func TestViews(t *testing.T) {
 		{"symbol":"QQQM","date":"2027-01-08","close":590}]}`)
 
 	o := c.mustOK("GET", "/api/overview", "") // the clock says January 8
-	if o["asOf"] != "2027-01-08" || o["value"].(float64) != 20100 || len(o["holdings"].([]any)) != 4 {
+	if o["asOf"] != "2027-01-08" || o["value"].(float64) != 20100 || len(o["holdings"].([]any)) != 5 {
 		t.Errorf("overview = %v", o)
 	}
 	o = c.mustOK("GET", "/api/overview?asOf=2027-01-05", "")
@@ -619,7 +622,7 @@ func TestStrategyEndpoints(t *testing.T) {
 	}
 
 	bt := c.mustOK("GET", "/api/backtest", "")
-	if len(bt["months"].([]any)) != 263 || len(bt["series"].([]any)) != 10 || bt["minis"].(map[string]any)["first"] != "2021-01" {
+	if len(bt["months"].([]any)) != 263 || len(bt["series"].([]any)) != 11 || len(bt["allocations"].(map[string]any)["rows"].([]any)) != 23 || bt["minis"].(map[string]any)["first"] != "2021-01" {
 		t.Errorf("backtest = %d months", len(bt["months"].([]any)))
 	}
 
@@ -638,8 +641,10 @@ func TestStrategyEndpoints(t *testing.T) {
 		t.Errorf("CPIGuided = %v", v)
 	}
 	// The model's own allocation keeps the stock funds equal; the one to
-	// invest in puts 70% of the stocks in QQQM and the gold in GLDM.
-	if own, inv := v["weights"].(map[string]any), v["invest"].(map[string]any); own["VTI"].(float64) != 37.952 || inv["QQQM"].(float64) != 53.1328 || inv["VTI"].(float64) != 22.7712 || inv["GLDM"] != own["GLD"] || inv["GLD"] != nil || inv["QQQ"] != nil {
+	// invest in puts 70% of the stocks in QQQM, 5% in VTI and 25% in the
+	// momentum winner, which on the test clock's January 8 is QUAL, and
+	// the gold in GLDM.
+	if own, inv := v["weights"].(map[string]any), v["invest"].(map[string]any); own["VTI"].(float64) != 37.952 || inv["QQQM"].(float64) != 53.1328 || inv["VTI"].(float64) != 3.7952 || inv["QUAL"].(float64) != 18.976 || inv["GLDM"] != own["GLD"] || inv["GLD"] != nil || inv["QQQ"] != nil {
 		t.Errorf("CPIGuided weights = %v, invest %v", own, inv)
 	}
 	if status, _ := c.do("POST", "/api/calc/cpiguided", `{"ratio":0,"mean":1}`); status != http.StatusBadRequest {
@@ -651,15 +656,16 @@ func TestStrategyEndpoints(t *testing.T) {
 	if w["VTI"].(float64) != 45 || w["GLD"].(float64) != 5 || w["BOXX"].(float64) != 5 || w["TLT"].(float64) != 0 {
 		t.Errorf("WeeklyRatio = %v", q)
 	}
-	if inv := q["invest"].(map[string]any); inv["VTI"].(float64) != 27 || inv["QQQM"].(float64) != 63 || inv["GLDM"].(float64) != 5 || inv["BOXX"].(float64) != 5 {
+	if inv := q["invest"].(map[string]any); inv["VTI"].(float64) != 4.5 || inv["QQQM"].(float64) != 63 || inv["QUAL"].(float64) != 22.5 || inv["GLDM"].(float64) != 5 || inv["BOXX"].(float64) != 5 {
 		t.Errorf("WeeklyRatio to invest = %v", inv)
 	}
 
-	// Page 10: $20,000 of cash into 90% stocks, 5% gold and 5% BOXX.
+	// $20,000 of cash into the guide's December 24 target (page 4): 90%
+	// stocks, 5% gold and 5% BOXX, with QUAL the winner.
 	c.mustOK("POST", "/api/txns", `{"txns":[{"date":"2027-01-04","kind":"deposit","amount":20000}]}`)
 	r := c.mustOK("POST", "/api/rebalance", `{"asOf":"2027-01-04"}`)
 	lines := r["lines"].([]any)
-	if len(lines) != 4 || lines[0].(map[string]any)["delta"].(float64) != 5400 || lines[1].(map[string]any)["delta"].(float64) != 12600 || lines[2].(map[string]any)["delta"].(float64) != 1000 {
+	if len(lines) != 5 || lines[0].(map[string]any)["delta"].(float64) != 900 || lines[1].(map[string]any)["delta"].(float64) != 12600 || lines[2].(map[string]any)["symbol"] != "QUAL" || lines[2].(map[string]any)["delta"].(float64) != 4500 || lines[3].(map[string]any)["delta"].(float64) != 1000 {
 		t.Errorf("rebalance = %v", r)
 	}
 	r = c.mustOK("POST", "/api/rebalance", `{"asOf":"2027-01-04","reserve":200,"target":{"VTI":24,"QQQM":56,"GLDM":20,"TLT":0,"BOXX":0}}`)
@@ -899,7 +905,7 @@ func TestDocuments(t *testing.T) {
 	if sess["hasGuide"] != true || sess["hasReview"] != true {
 		t.Errorf("session = %v", sess)
 	}
-	for path, want := range map[string]string{"/guide.pdf": "HHF2026-QQQM70-VTI30-Investor-Guide.pdf", "/fund-review.pdf": "HHF2026-2027-Fund-Review.pdf"} {
+	for path, want := range map[string]string{"/guide.pdf": "HHF2026-Momentum25-Investor-Guide.pdf", "/fund-review.pdf": "HHF2026-2027-Fund-Review.pdf"} {
 		status, body, hdr := c.raw("GET", path, "")
 		if status != 200 || hdr.Get("Content-Type") != "application/pdf" || !strings.Contains(hdr.Get("Content-Disposition"), want) || !strings.HasPrefix(string(body), "%PDF-") {
 			t.Errorf("%s: %d %s %q", path, status, hdr.Get("Content-Disposition"), body)

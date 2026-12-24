@@ -65,6 +65,7 @@ test('humanDates', () => {
 
 test('weights', () => {
   assert.equal(f.weights({ VTI: 45, QQQ: 45, GLD: 5, TLT: 0, BOXX: 5 }), '45% VTI · 45% QQQ · 5% GLD · 5% BOXX')
+  assert.equal(f.weights({ VTI: 4.5, QQQM: 63, QUAL: 22.5, GLDM: 5, BOXX: 5 }), '4.5% VTI · 63% QQQM · 22.5% QUAL · 5% GLDM · 5% BOXX')
   assert.equal(f.weights({}), '–')
 })
 

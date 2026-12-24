@@ -91,10 +91,10 @@ type TaxReport struct {
 	NextCycle strategy.Cycle `json:"nextCycle"`
 }
 
-// HistoricalLead is the 70/30 stock mix's annual lead over the earlier
-// VLUE and MTUM version in the guide's 2017–2026 test, as a fraction (page
-// 22: 0.354 point).
-const HistoricalLead = 0.00354
+// HistoricalLead is the momentum portfolio's annual lead over the legacy
+// 70/30 stock mix in the guide's 2005–2026 test, as a fraction (page 23:
+// about $1,304 a year on $100,000, before tax).
+const HistoricalLead = 0.01304
 
 // BuildTax assembles the tax screen for a year, with lots as of asOf.
 func BuildTax(doc store.Doc, asOf day.Day, year int) (TaxReport, error) {
@@ -203,7 +203,7 @@ type RebalanceView struct {
 	AsOf  day.Day        `json:"asOf"`
 	Model strategy.Model `json:"model,omitempty"`
 	// Target is what the account is to hold: an investment target, with
-	// 70% of its stocks in QQQM and 30% in VTI.
+	// 70% of its stocks in QQQM, 5% in VTI and 25% in the momentum winner.
 	Target strategy.Ticket `json:"target"`
 	// Problem says why the target cannot be used, or is empty.
 	Problem string          `json:"problem,omitempty"`

@@ -41,7 +41,7 @@ type Plan struct {
 }
 
 // Rebalance works out the orders that move a portfolio to a target (page
-// 10): take current security values plus cash, set aside the reserve (costs,
+// 11): take current security values plus cash, set aside the reserve (costs,
 // planned withdrawals), multiply by each target weight, and subtract the
 // current position.
 //
@@ -55,7 +55,7 @@ type Plan struct {
 // target has room for it and, when the exposure must shrink, sold first; its
 // line comes just before its trading fund's, whose target is the remainder. Each target is rounded to the cent, and the targets never
 // add up to more than Investable: gold gives back any cent the rounding
-// adds, as in the guide's example (page 4), or the largest target if no
+// adds, or the largest target if no
 // gold is held.
 func Rebalance(holdings map[string]dec.D, cash dec.D, target Ticket, reserve dec.D) Plan {
 	var total dec.D
@@ -84,7 +84,7 @@ func Rebalance(holdings map[string]dec.D, cash dec.D, target Ticket, reserve dec
 		cur := holdings[s]
 		o := Order{Symbol: s, Weight: w}
 		// A reference fund already held is the same exposure under another
-		// ticker, and is counted once, with its trading fund (page 10).
+		// ticker, and is counted once, with its trading fund.
 		if ref := ReferenceFund(s); ref != s && holdings[ref] != 0 {
 			cur += holdings[ref]
 			o.Includes = ref

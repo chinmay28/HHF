@@ -54,6 +54,9 @@ test('slices of the account', async () => {
   assert.equal(new Set(grays).size, 3)
   assert.ok(grays.every((c) => c.startsWith('var(--slice-')))
   assert.equal(sliceStyle('SPY').color, sliceStyle('IWM').color)
+  // The three momentum funds share one hue of their own: one is held at a time.
+  assert.equal(new Set(['SOXX', 'XLK', 'QUAL'].map((k) => sliceStyle(k).color)).size, 1)
+  assert.notEqual(sliceStyle('QUAL').color, sliceStyle('SPY').color)
 })
 
 test('byAllocation puts the largest share first, the same way every time', async () => {

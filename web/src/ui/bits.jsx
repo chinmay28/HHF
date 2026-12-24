@@ -44,9 +44,9 @@ export function Tile({ label, value, note, tone }) {
 
 export const toneOf = (v) => (v > 0.004999 ? 'up' : v < -0.004999 ? 'down' : '')
 
-export function Gain({ value, percent }) {
+export function Gain({ value, percent, places = 2 }) {
   const tone = toneOf(percent === undefined ? value : percent)
-  return <span className={`num ${tone}`}>{percent === undefined ? signedMoney(value) : signedPct(percent)}</span>
+  return <span className={`num ${tone}`}>{percent === undefined ? signedMoney(value) : signedPct(percent, places)}</span>
 }
 
 const ICON = { info: 'i', action: '!', warn: '!' }

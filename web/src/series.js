@@ -58,15 +58,18 @@ export function styles(keys) {
   return out
 }
 
-// FUNDS are the five funds orders are placed in. SIGNAL_FUNDS are the five
-// the models read: QQQ and GLD there are reference funds, used for
-// backtests and paper signals only and never bought. PRICE_FUNDS is every
-// fund the app keeps prices for.
-export const FUNDS = ['VTI', 'QQQM', 'GLDM', 'TLT', 'BOXX']
+// FUNDS are the eight funds orders are placed in, in the order of the
+// guide's review sheet. SLEEVE_FUNDS are the three only the momentum
+// sleeve buys. SIGNAL_FUNDS are the five the models read: QQQ and GLD
+// there are reference funds, used for backtests, paper signals and the
+// momentum ranking only and never bought. PRICE_FUNDS is every fund the
+// app keeps prices for.
+export const FUNDS = ['VTI', 'QQQM', 'SOXX', 'XLK', 'QUAL', 'GLDM', 'TLT', 'BOXX']
+export const SLEEVE_FUNDS = ['SOXX', 'XLK', 'QUAL']
 export const SIGNAL_FUNDS = ['VTI', 'QQQ', 'GLD', 'TLT', 'BOXX']
-export const PRICE_FUNDS = [...SIGNAL_FUNDS, 'QQQM', 'GLDM']
+export const PRICE_FUNDS = [...SIGNAL_FUNDS, 'QQQM', 'GLDM', ...SLEEVE_FUNDS]
 export const TRADED_AS = { QQQ: 'QQQM', GLD: 'GLDM' }
-export const REFERENCE_NOTE = 'Trade QQQM and GLDM. QQQ and GLD are reference funds: they supply the prices for backtests and for the models’ paper signals, and never go on an order ticket.'
+export const REFERENCE_NOTE = 'Trade QQQM and GLDM. QQQ and GLD are reference funds: they supply the prices for backtests, for the models’ paper signals and for the momentum ranking, and never go on an order ticket.'
 
 // byAllocation orders holdings for a list or a ring: the largest share
 // first. Equal shares fall back to the second field given (a target, say),
@@ -80,12 +83,17 @@ export function byAllocation(lines, field, then) {
     || String(a.sym).localeCompare(String(b.sym)))
 }
 
-// sliceStyle is the color of a holding's slice of the account. The funds
-// that have a hue on the line charts wear it here too. The bond fund, the
-// cash-like fund and cash itself are three grays of different lightness,
-// and anything else held shares a fourth: there is no eighth hue, so a
-// slice is always named beside the ring as well.
-const SLICE = { TLT: 'var(--slice-tlt)', BOXX: 'var(--slice-boxx)', Cash: 'var(--slice-cash)' }
+// sliceStyle is the color of a holding's slice of the account or of a
+// target. The funds that have a hue on the line charts wear it here too.
+// The three momentum funds share one more: the sleeve holds one of them at
+// a time, so the hue says "the momentum winner" and the name says which.
+// The bond fund, the cash-like fund and cash itself are three grays of
+// different lightness, and anything else held shares a fourth, so a slice
+// is always named beside the ring or chart as well.
+const SLICE = {
+  SOXX: 'var(--slice-sleeve)', XLK: 'var(--slice-sleeve)', QUAL: 'var(--slice-sleeve)',
+  TLT: 'var(--slice-tlt)', BOXX: 'var(--slice-boxx)', Cash: 'var(--slice-cash)',
+}
 export function sliceStyle(key) {
   return { color: COLOR[entityOf(key)] || SLICE[key] || 'var(--slice-other)' }
 }

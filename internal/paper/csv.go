@@ -181,6 +181,11 @@ func Observations(px prices.Book, after, through day.Day) []Obs {
 				o.Open[i] = bar.Open
 			}
 		}
+		for j, name := range SleeveFunds {
+			if bar, ok := px.At(name, d); ok && bar.Close > 0 {
+				o.SleeveClose[j], o.SleeveDiv[j] = bar.Close, bar.Dividend
+			}
+		}
 		if any {
 			out = append(out, o)
 		}

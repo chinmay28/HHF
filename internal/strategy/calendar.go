@@ -94,6 +94,23 @@ func NextMonthEnd(d day.Day) MonthEnd {
 	return m
 }
 
+// IsQuarterEnd reports whether d is the final session of March, June,
+// September or December: a close the momentum candidates are ranked at
+// (page 8).
+func IsQuarterEnd(d day.Day) bool {
+	return d.Month()%3 == 0 && market.MonthClose(d) == d
+}
+
+// NextQuarterEnd returns the first quarter-end close on or after d, with
+// the open its ranking takes effect at.
+func NextQuarterEnd(d day.Day) MonthEnd {
+	m := NextMonthEnd(d)
+	for !IsQuarterEnd(m.Close) {
+		m = NextMonthEnd(m.Close.Add(1))
+	}
+	return m
+}
+
 // Event is something the calendar asks the investor to do on a date.
 type Event struct {
 	Date day.Day `json:"date"`
@@ -104,6 +121,10 @@ type Event struct {
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
 	Early bool   `json:"early,omitempty"`
+	// Rank is true on a quarter's final close, where the momentum
+	// candidates are ranked as well, and on the open that ranking is
+	// traded at.
+	Rank bool `json:"rank,omitempty"`
 }
 
 // Events lists the strategy's dates from first through last, in order. A
@@ -122,10 +143,18 @@ func Events(first, last day.Day) []Event {
 	}
 	for m := NextMonthEnd(first.Add(-7)); m.Close <= last.Add(7); m = NextMonthEnd(m.Close.Add(1)) {
 		if m.Close >= first && m.Close <= last {
-			out = append(out, Event{Date: m.Close, Kind: "month-end", Label: "Month-end decision", Early: market.ClosesEarly(m.Close)})
+			e := Event{Date: m.Close, Kind: "month-end", Label: "Month-end decision", Early: market.ClosesEarly(m.Close)}
+			if IsQuarterEnd(m.Close) {
+				e.Label, e.Rank = "Quarter-end decision and momentum ranking", true
+			}
+			out = append(out, e)
 		}
 		if m.NextOpen >= first && m.NextOpen <= last {
-			out = append(out, Event{Date: m.NextOpen, Kind: "open", Label: "Month's first open"})
+			e := Event{Date: m.NextOpen, Kind: "open", Label: "Month's first open"}
+			if IsQuarterEnd(m.Close) {
+				e.Label, e.Rank = "Quarter's first open", true
+			}
+			out = append(out, e)
 		}
 	}
 	rank := map[string]int{"open": 0, "signal": 1, "cycle": 2, "month-end": 3}

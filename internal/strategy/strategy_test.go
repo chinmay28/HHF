@@ -136,7 +136,7 @@ func TestWeeklyRatioTarget(t *testing.T) {
 		if msg := got.CheckModel(); msg != "" {
 			t.Errorf("%s: %s", c.name, msg)
 		}
-		if msg := Invest(got).Check(); msg != "" {
+		if msg := Invest(got, "QUAL").Check(); msg != "" {
 			t.Errorf("%s, invested: %s", c.name, msg)
 		}
 	}
@@ -348,7 +348,7 @@ func TestEventsOrder(t *testing.T) {
 
 // Page 4's two first purchases from $10,000, and page 10's from $20,000.
 func TestRebalanceFirstPurchases(t *testing.T) {
-	weekly := Invest(Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5})
+	weekly := Invest(Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, "")
 	p := Rebalance(nil, n("10000"), weekly, 0)
 	want := map[string]string{"VTI": "2700", "QQQM": "6300", "GLDM": "500", "BOXX": "500"}
 	if len(p.Orders) != 4 {
@@ -365,7 +365,7 @@ func TestRebalanceFirstPurchases(t *testing.T) {
 
 	// CPIGuided at its 75.9038% stock target. The three round to a cent
 	// more than $10,000, and gold absorbs it.
-	p = Rebalance(nil, n("10000"), Invest(SplitStocks(75.90383447734932)), 0)
+	p = Rebalance(nil, n("10000"), Invest(SplitStocks(75.90383447734932), ""), 0)
 	want = map[string]string{"VTI": "2277.12", "QQQM": "5313.27", "GLDM": "2409.61"}
 	if len(p.Orders) != 3 {
 		t.Fatalf("CPIGuided orders = %+v", p.Orders)
@@ -441,7 +441,7 @@ func TestRebalanceExistingPortfolio(t *testing.T) {
 
 	// A switch to CPIGuided drops BOXX: it is held, so it gets a sell line.
 	holdings = map[string]dec.D{"VTI": n("4500"), "QQQM": n("4500"), "GLDM": n("500"), "BOXX": n("500")}
-	p = Rebalance(holdings, 0, Invest(SplitStocks(80)), 0)
+	p = Rebalance(holdings, 0, Invest(SplitStocks(80), ""), 0)
 	if len(p.Orders) != 4 || p.Orders[3].Symbol != "BOXX" || p.Orders[3].Delta != n("-500") {
 		t.Errorf("switch = %+v", p.Orders)
 	}
@@ -450,24 +450,38 @@ func TestRebalanceExistingPortfolio(t *testing.T) {
 // The investment portfolio's targets, from the guide's own examples.
 func TestInvest(t *testing.T) {
 	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+	weekly := Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}
 	cases := []struct {
-		name  string
-		model Weights
-		want  Ticket
+		name   string
+		model  Weights
+		winner string
+		want   Ticket
 	}{
-		// Page 2: a 70% stock target is 49% QQQ and 21% VTI.
-		{"70% stocks", SplitStocks(70), Ticket{VTI: 21, QQQM: 49, GLDM: 30}},
-		// Page 2: 80% stocks and 20% gold of $10,000 is $5,600, $2,400, $2,000.
-		{"80% stocks", SplitStocks(80), Ticket{VTI: 24, QQQM: 56, GLDM: 20}},
-		// Pages 4, 10 and 29: 90% stocks is 63% QQQ and 27% VTI.
-		{"WeeklyRatio in December", Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}},
-		// Page 7: when stocks are 45%, 31.5% QQQ and 13.5% VTI.
-		{"45% stocks", Weights{VTI: 22.5, QQQ: 22.5, GLD: 50, TLT: 5}, Ticket{VTI: 13.5, QQQM: 31.5, GLDM: 50, TLT: 5}},
-		{"all gold and defense", Weights{GLD: 95, BOXX: 5}, Ticket{GLDM: 95, BOXX: 5}},
-		{"all stocks", SplitStocks(100), Ticket{VTI: 30, QQQM: 70}},
+		// Page 2: 80% equity and 20% gold. SOXX wins: 56% QQQM, 4% VTI,
+		// 20% SOXX. VTI wins: 56% QQQM, 24% VTI.
+		{"80% stocks, SOXX", SplitStocks(80), "SOXX", Ticket{VTI: 4, QQQM: 56, SOXX: 20, GLDM: 20}},
+		{"80% stocks, VTI", SplitStocks(80), "VTI", Ticket{VTI: 24, QQQM: 56, GLDM: 20}},
+		// Pages 1 and 4: the December 24 target, with QUAL the winner.
+		{"December 24", weekly, "QUAL", Ticket{VTI: 4.5, QQQM: 63, QUAL: 22.5, GLDM: 5, BOXX: 5}},
+		// Page 8: at 90% equity, 5% GLDM and 5% BOXX.
+		{"90% stocks, QQQM", weekly, "QQQM", Ticket{VTI: 4.5, QQQM: 85.5, GLDM: 5, BOXX: 5}},
+		{"90% stocks, VTI", weekly, "VTI", Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}},
+		{"90% stocks, XLK", weekly, "XLK", Ticket{VTI: 4.5, QQQM: 63, XLK: 22.5, GLDM: 5, BOXX: 5}},
+		// Page 21: full equity from CPIGuided.
+		{"all stocks, QQQM", SplitStocks(100), "QQQM", Ticket{VTI: 5, QQQM: 95}},
+		{"all stocks, VTI", SplitStocks(100), "VTI", Ticket{VTI: 30, QQQM: 70}},
+		{"all stocks, QUAL", SplitStocks(100), "QUAL", Ticket{VTI: 5, QQQM: 70, QUAL: 25}},
+		// Page 7: all five flags on and stocks weak is 45% equity.
+		{"45% stocks, SOXX", Weights{VTI: 22.5, QQQ: 22.5, GLD: 50, TLT: 5}, "SOXX", Ticket{VTI: 2.25, QQQM: 31.5, SOXX: 11.25, GLDM: 50, TLT: 5}},
+		{"all gold and defense", Weights{GLD: 95, BOXX: 5}, "SOXX", Ticket{GLDM: 95, BOXX: 5}},
+		// Before the sleeve began there was no winner, and the mix was
+		// 70/30: the December 22 target.
+		{"no winner", weekly, "", Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}},
+		// A reference fund or a stranger is not a winner either.
+		{"QQQ is not traded", weekly, "QQQ", Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}},
 	}
 	for _, c := range cases {
-		got := Invest(c.model)
+		got := Invest(c.model, c.winner)
 		if got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
@@ -477,21 +491,155 @@ func TestInvest(t *testing.T) {
 		if !near(got.Stocks(), c.model.Stocks()) || got.GLDM != c.model.GLD || got.TLT != c.model.TLT || got.BOXX != c.model.BOXX {
 			t.Errorf("%s: only the split of the stock allocation may change: %+v from %+v", c.name, got, c.model)
 		}
+		if w, ok := got.Winner(); !ok || (got.Stocks() > 0 && IsCandidate(c.winner) && w != c.winner) {
+			t.Errorf("%s: the ticket's winner reads as %q, %v", c.name, w, ok)
+		}
 	}
-	// Page 4: CPIGuided's 75.9038% stock target on $10,000 is $2,277.12
-	// VTI and $5,313.27 QQQ.
-	got := Invest(SplitStocks(75.90383447734932))
-	if !near(math.Round(got.VTI*100)/100, 22.77) || !near(math.Round(got.QQQM*100), 5313) || !near(got.Sum(), 100) {
+	// CPIGuided's 75.9038% stock target keeps its full precision.
+	got := Invest(SplitStocks(75.90383447734932), "QUAL")
+	if !near(got.QQQM, 0.70*75.90383447734932) || !near(got.VTI, 0.05*75.90383447734932) || !near(got.QUAL, 0.25*75.90383447734932) || !near(got.Sum(), 100) {
 		t.Errorf("CPIGuided in December: %+v", got)
+	}
+	// The stock mix is part of the audit: two extra funds, the old 50/50
+	// and a sleeve of the wrong size all fail.
+	for name, bad := range map[string]Ticket{
+		"two winners":  {VTI: 4.5, QQQM: 63, SOXX: 11.25, QUAL: 11.25, GLDM: 5, BOXX: 5},
+		"equal stocks": {VTI: 45, QQQM: 45, GLDM: 5, BOXX: 5},
+		"small sleeve": {VTI: 4.5, QQQM: 75.5, QUAL: 10, GLDM: 5, BOXX: 5},
+		"both defense": {VTI: 4.5, QQQM: 63, QUAL: 22.5, TLT: 5, BOXX: 5},
+		"over 100":     {VTI: 5, QQQM: 70, QUAL: 25, GLDM: 5},
+	} {
+		if bad.Check() == "" {
+			t.Errorf("%s passed the audit: %+v", name, bad)
+		}
 	}
 	// A model's own target is the same division at one half.
 	if w := (Weights{VTI: 27, QQQ: 63, GLD: 10}); w.WithNasdaq(0.5) != SplitStocks(90) {
 		t.Errorf("WithNasdaq(0.5) = %+v", w.WithNasdaq(0.5))
 	}
-	// The calculator reports both.
-	r := CPIGuidedTarget(CPIGuidedInputs{Ratio: 1.0871, Mean: 0.9193, Inflation: 3.737685, Prior: 75.904})
-	if r.Changed || r.Weights != SplitStocks(75.904) || r.Invest != Invest(SplitStocks(75.904)) {
+	// The calculator reports both, with the winner it is given.
+	r := CPIGuidedTarget(CPIGuidedInputs{Ratio: 1.0871, Mean: 0.9193, Inflation: 3.737685, Prior: 75.904, Winner: "QUAL"})
+	if r.Changed || r.Weights != SplitStocks(75.904) || r.Invest != Invest(SplitStocks(75.904), "QUAL") || r.Invest.QUAL == 0 {
 		t.Errorf("November's reading: %+v", r)
+	}
+}
+
+// The ranking: 126 compounded daily total returns, the best of five, ties
+// in the guide's fixed order (page 8).
+func TestMomentum(t *testing.T) {
+	// The December 23, 2026 ranking, as the guide prints it (page 4).
+	got, err := Rank(map[string]float64{"QUAL": 0.021045, "VTI": 0.003398, "QQQ": -0.052001, "XLK": -0.093829, "SOXX": -0.311688})
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := ""
+	for i, r := range got {
+		if r.Rank != i+1 {
+			t.Errorf("rank %d at place %d", r.Rank, i)
+		}
+		order += r.Trade + " "
+	}
+	if order != "QUAL VTI QQQM XLK SOXX " {
+		t.Errorf("December's order: %s", order)
+	}
+	// The best return wins even when all five are negative, and the
+	// Nasdaq-100 is ranked as QQQ and bought as QQQM.
+	got, _ = Rank(map[string]float64{"QUAL": -0.30, "VTI": -0.20, "QQQ": -0.01, "XLK": -0.02, "SOXX": -0.31})
+	if got[0].Signal != "QQQ" || got[0].Trade != "QQQM" {
+		t.Errorf("all negative: %+v", got[0])
+	}
+	// Exact ties: SOXX, XLK, QQQ, VTI, QUAL.
+	for _, c := range []struct {
+		tied []string
+		want string
+	}{
+		{[]string{"SOXX", "XLK", "QQQ", "VTI", "QUAL"}, "SOXX"},
+		{[]string{"XLK", "QQQ", "VTI", "QUAL"}, "XLK"},
+		{[]string{"QQQ", "VTI", "QUAL"}, "QQQM"},
+		{[]string{"VTI", "QUAL"}, "VTI"},
+	} {
+		returns := map[string]float64{"SOXX": 0, "XLK": 0, "QQQ": 0, "VTI": 0, "QUAL": 0}
+		for _, s := range c.tied {
+			returns[s] = 0.05
+		}
+		if got, _ := Rank(returns); got[0].Trade != c.want {
+			t.Errorf("tie among %v went to %s, want %s", c.tied, got[0].Trade, c.want)
+		}
+	}
+	// Four returns are not a ranking of five.
+	if _, err := Rank(map[string]float64{"QUAL": 0.1, "VTI": 0.1, "QQQ": 0.1, "XLK": 0.1}); err == nil {
+		t.Error("a ranking was made without SOXX")
+	}
+	if _, err := Rank(map[string]float64{"QUAL": 0.1, "VTI": 0.1, "QQQ": 0.1, "XLK": 0.1, "SOXX": math.NaN()}); err == nil {
+		t.Error("a ranking was made from a return that is not a number")
+	}
+
+	// 127 closes rising 1% a day compound to 1.01^126 − 1, and a
+	// distribution counts on its ex-date and not before the window.
+	closes, cash := make([]float64, MomentumIntervals+1), make([]float64, MomentumIntervals+1)
+	closes[0] = 100
+	for i := 1; i < len(closes); i++ {
+		closes[i] = closes[i-1] * 1.01
+	}
+	r, err := MomentumReturn(closes, cash)
+	if want := math.Pow(1.01, MomentumIntervals) - 1; err != nil || math.Abs(r-want) > 1e-9 {
+		t.Errorf("return %v, %v; want %v", r, err, want)
+	}
+	cash[0] = 50 // paid before the first interval
+	if r2, _ := MomentumReturn(closes, cash); r2 != r {
+		t.Error("a distribution on the window's first session was counted")
+	}
+	cash[60] = closes[59] * 0.01
+	want := (math.Pow(1.01, MomentumIntervals) / 1.01 * 1.02) - 1
+	if r, _ := MomentumReturn(closes, cash); math.Abs(r-want) > 1e-9 {
+		t.Errorf("with a distribution: %v, want %v", r, want)
+	}
+	// A window of the wrong length, a missing close and an unadjusted
+	// split are all refused.
+	if _, err := MomentumReturn(closes[1:], cash[1:]); err == nil {
+		t.Error("126 closes were accepted")
+	}
+	gap := append([]float64(nil), closes...)
+	gap[40] = 0
+	if _, err := MomentumReturn(gap, cash); err == nil {
+		t.Error("a missing close was accepted")
+	}
+	split := append([]float64(nil), closes...)
+	for i := 80; i < len(split); i++ {
+		split[i] /= 4
+	}
+	if _, err := MomentumReturn(split, cash); err == nil {
+		t.Error("a 4:1 split the prices were not restated for was accepted")
+	}
+}
+
+// Quarter-ends are the last sessions of March, June, September and December.
+func TestQuarterEnds(t *testing.T) {
+	// The guide's 2027 calendar (page 9): rank closes and next opens.
+	want := [][2]string{{"2026-12-31", "2027-01-04"}, {"2027-03-31", "2027-04-01"}, {"2027-06-30", "2027-07-01"}, {"2027-09-30", "2027-10-01"}, {"2027-12-31", "2028-01-03"}}
+	q := NextQuarterEnd(day.MustParse("2026-12-24"))
+	for _, w := range want {
+		if q.Close.String() != w[0] || q.NextOpen.String() != w[1] {
+			t.Errorf("quarter-end %s, open %s; want %s, %s", q.Close, q.NextOpen, w[0], w[1])
+		}
+		if !IsQuarterEnd(q.Close) {
+			t.Errorf("%s is not a quarter-end", q.Close)
+		}
+		q = NextQuarterEnd(q.Close.Add(1))
+	}
+	for _, s := range []string{"2027-01-29", "2027-03-30", "2027-06-29", "2027-12-30"} {
+		if IsQuarterEnd(day.MustParse(s)) {
+			t.Errorf("%s is a quarter-end", s)
+		}
+	}
+	ranks := 0
+	for _, e := range Events(day.MustParse("2027-03-25"), day.MustParse("2027-04-05")) {
+		if e.Rank {
+			ranks++
+		}
+	}
+	if ranks != 2 {
+		t.Errorf("%d events around the March quarter-end carry the ranking, want 2", ranks)
 	}
 }
 
@@ -506,14 +654,14 @@ func TestTradingFunds(t *testing.T) {
 			t.Errorf("ReferenceOnly(%s) = %v", ref, ReferenceOnly(ref))
 		}
 	}
-	tk := Invest(Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5})
+	tk := Invest(Weights{VTI: 45, QQQ: 45, GLD: 5, BOXX: 5}, "")
 	if tk.Of("QQQM") != 63 || tk.Of("GLDM") != 5 || tk.Of("QQQ") != 0 || tk.Of("GLD") != 0 || tk.Of("SPY") != 0 || tk.Sum() != 100 || tk.Stocks() != 90 {
 		t.Errorf("ticket = %+v", tk)
 	}
 	// On the wire a ticket names the funds traded, and one written with
 	// the reference funds' names is read as the same target.
 	b, _ := json.Marshal(tk)
-	if string(b) != `{"VTI":27,"QQQM":63,"GLDM":5,"TLT":0,"BOXX":5}` {
+	if string(b) != `{"VTI":27,"QQQM":63,"SOXX":0,"XLK":0,"QUAL":0,"GLDM":5,"TLT":0,"BOXX":5}` {
 		t.Errorf("ticket JSON = %s", b)
 	}
 	var old, cur Ticket

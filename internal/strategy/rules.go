@@ -3,14 +3,15 @@
 // arithmetic of a rebalance.
 //
 // Every function here is a pure calculation on inputs the caller supplies,
-// following the 2027 investor guide (docs/HHF2026-QQQM70-VTI30-Investor-Guide.pdf);
-// the page each rule comes from is cited where it is implemented. The package
-// does not simulate the paper accounts; the paper package does.
+// following the 2027 investor guide of December 24, 2026
+// (docs/HHF2026-Momentum25-Investor-Guide.pdf); the page each rule comes
+// from is cited where it is implemented. The package does not simulate the
+// paper accounts; the paper package does.
 //
 // A model's target divides its stock allocation equally between VTI and
 // QQQ, and that is what its paper account holds. The investment portfolio
-// holds the same stock total as 70% QQQM and 30% VTI, and its gold in
-// GLDM: see Invest and Ticket.
+// holds the same stock total as 70% QQQM, 5% VTI and 25% in the quarter's
+// momentum winner, and its gold in GLDM: see Invest, Rank and Ticket.
 package strategy
 
 import (
@@ -68,7 +69,7 @@ func (w Weights) Of(symbol string) float64 {
 // Stocks returns the combined stock weight.
 func (w Weights) Stocks() float64 { return w.VTI + w.QQQ }
 
-// Check applies the audit checks every target must pass (page 23): no
+// Check applies the audit checks every target must pass (page 31): no
 // weight is negative, the weights sum to 100, and TLT and BOXX are not both
 // held. It returns what is wrong, or "" for a sound target.
 func (w Weights) Check() string {
@@ -87,7 +88,7 @@ func (w Weights) Check() string {
 }
 
 // CheckModel is Check for a model's own target, the one its paper account
-// holds: the two stock funds must also have equal weights (page 23).
+// holds: the two stock funds must also have equal weights (page 5).
 func (w Weights) CheckModel() string {
 	if msg := w.Check(); msg != "" {
 		return msg
@@ -137,6 +138,9 @@ type CPIGuidedInputs struct {
 	Inflation float64 `json:"inflation"`
 	// Prior is the last adopted stock target, in percent.
 	Prior float64 `json:"prior"`
+	// Winner is the momentum sleeve's fund, for the investment ticket; see
+	// Invest. It has no part in the model's own reading.
+	Winner string `json:"winner,omitempty"`
 }
 
 // CPIGuidedResult is CPIGuided's reading for a month.
@@ -180,7 +184,7 @@ func CPIGuidedTarget(in CPIGuidedInputs) CPIGuidedResult {
 		r.Changed = true
 	}
 	r.Weights = SplitStocks(r.Adopted)
-	r.Invest = Invest(r.Weights)
+	r.Invest = Invest(r.Weights, in.Winner)
 	return r
 }
 

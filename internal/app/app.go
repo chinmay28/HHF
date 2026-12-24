@@ -19,6 +19,7 @@ import (
 	"github.com/chinmay28/HHF/internal/paper"
 	"github.com/chinmay28/HHF/internal/perf"
 	"github.com/chinmay28/HHF/internal/prices"
+	"github.com/chinmay28/HHF/internal/sleeve"
 	"github.com/chinmay28/HHF/internal/store"
 	"github.com/chinmay28/HHF/internal/strategy"
 )
@@ -32,6 +33,9 @@ type Derived struct {
 	// holding always has a value even if no price was ever entered for it.
 	Market prices.Book
 	Prices prices.Book
+	// Sleeve is the momentum sleeve's rankings as of the view's date. Only
+	// the overview fills it in.
+	Sleeve sleeve.Timeline
 }
 
 // Derive replays the record's ledger under its settings.
@@ -118,6 +122,7 @@ func BuildOverview(doc store.Doc, asOf day.Day) (Overview, error) {
 		return Overview{}, err
 	}
 	res := Models(doc, asOf)
+	d.Sleeve = Sleeve(doc, asOf)
 	o := Overview{
 		AsOf:     asOf,
 		Empty:    len(doc.Txns) == 0,
@@ -215,7 +220,7 @@ func BuildOverview(doc store.Doc, asOf day.Day) (Overview, error) {
 	return o, nil
 }
 
-// fundRank orders holdings: the five funds in the guide's order, a
+// fundRank orders holdings: the eight funds in the guide's order, a
 // reference fund beside its trading fund, then everything else.
 func fundRank(symbol string) int {
 	symbol = strategy.TradingFund(symbol)
@@ -269,6 +274,9 @@ func alerts(d *Derived, o Overview, res paper.Result, oldestPrice day.Day) []Ale
 		case p.Action == paper.Rebalance:
 			out = append(out, Alert{Level: "action", Page: "rebalance",
 				Text: "CPIGuided adopted a new target at the " + p.Date.String() + " close. Rebalance to " + weightsText(p.Invest) + at + "."})
+		case p.Action == paper.Rotate:
+			out = append(out, Alert{Level: "action", Page: "rebalance",
+				Text: "The " + p.Date.String() + " ranking moves the momentum sleeve to " + p.Winner + ". " + string(p.Model) + " stays selected. Rebalance to " + weightsText(p.Invest) + at + "."})
 		default:
 			out = append(out, Alert{Level: "info", Page: "strategy",
 				Text: "The " + p.Date.String() + " month-end keeps " + string(p.Model) + " (gap " + gapText(p.Gap) + "). Nothing to trade" + at + "."})
@@ -278,6 +286,13 @@ func alerts(d *Derived, o Overview, res paper.Result, oldestPrice day.Day) []Ale
 		// one to buy.
 		out = append(out, Alert{Level: "info", Page: "rebalance",
 			Text: "Nothing is invested yet. " + string(res.Next) + " is selected: to start now, record a deposit and buy its target, " + weightsText(o.Active.Target) + "."})
+	}
+
+	// A quarter-end whose ranking could not be made: the guide's
+	// DATA_REQUIRED. The winner before it stays until the prices arrive.
+	if s := d.Sleeve.Latest(); s != nil && s.Missing != "" {
+		out = append(out, Alert{Level: "action", Page: "prices",
+			Text: "The " + s.Close.String() + " momentum ranking cannot be made: " + s.Missing + ". " + s.Winner + " stays the winner until it can."})
 	}
 
 	// WeeklyRatio's four-weekly review, once its signal is final.

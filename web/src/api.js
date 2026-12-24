@@ -98,7 +98,7 @@ export async function openGuide() {
   }
   const res = await request('GET', '/guide.pdf')
   if (!res.ok) throw new ApiError(res.status, 'The guide could not be opened.')
-  b.openFile('HHF2026-QQQM70-VTI30-Investor-Guide.pdf', 'application/pdf', toBase64(await res.arrayBuffer()))
+  b.openFile('HHF2026-Momentum25-Investor-Guide.pdf', 'application/pdf', toBase64(await res.arrayBuffer()))
 }
 
 // openReview shows the fund review the same way.

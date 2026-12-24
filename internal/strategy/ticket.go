@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// Two of the five funds come in pairs. The models, their paper accounts
+// Two of the models' five funds come in pairs. The models, their paper accounts
 // and every backtest are worked out in the reference funds, QQQ and GLD,
 // whose histories reach back to 2004; those are never bought. Orders use
 // the trading funds, QQQM and GLDM, which hold the same things at a lower
@@ -16,16 +16,18 @@ import (
 // GLD's, and GLDM trades near a fifth of GLD's price, so a GLDM price in
 // that ratio would switch every gold step on (page 9).
 
-// TradingFunds are the five funds orders are placed in, in the guide's
-// order.
-var TradingFunds = []string{"VTI", "QQQM", "GLDM", "TLT", "BOXX"}
+// TradingFunds are the eight funds orders are placed in, in the order of
+// the guide's review sheet (page 31). SOXX, XLK and QUAL are held only
+// while one of them is the momentum winner: see Invest.
+var TradingFunds = []string{"VTI", "QQQM", "SOXX", "XLK", "QUAL", "GLDM", "TLT", "BOXX"}
 
 var trading = map[string]string{"QQQ": "QQQM", "GLD": "GLDM"}
 var reference = map[string]string{"QQQM": "QQQ", "GLDM": "GLD"}
 
-// AllFunds are the reference funds followed by the trading funds that
-// stand in for two of them: every symbol the app keeps prices for.
-var AllFunds = []string{"VTI", "QQQ", "GLD", "TLT", "BOXX", "QQQM", "GLDM"}
+// AllFunds are the reference funds, the trading funds that stand in for
+// two of them, and the three funds only the momentum sleeve holds: every
+// symbol the app keeps prices for.
+var AllFunds = []string{"VTI", "QQQ", "GLD", "TLT", "BOXX", "QQQM", "GLDM", "SOXX", "XLK", "QUAL"}
 
 // TradingFund returns the fund to trade for a reference fund (QQQM for
 // QQQ), and any other symbol unchanged.
@@ -58,6 +60,9 @@ func ReferenceOnly(symbol string) bool {
 type Ticket struct {
 	VTI  float64 `json:"VTI"`
 	QQQM float64 `json:"QQQM"`
+	SOXX float64 `json:"SOXX"`
+	XLK  float64 `json:"XLK"`
+	QUAL float64 `json:"QUAL"`
 	GLDM float64 `json:"GLDM"`
 	TLT  float64 `json:"TLT"`
 	BOXX float64 `json:"BOXX"`
@@ -68,24 +73,27 @@ type Ticket struct {
 // GLDM's, since a change of ticker is not a change of target.
 func (t *Ticket) UnmarshalJSON(b []byte) error {
 	var raw struct {
-		VTI, QQQM, GLDM, TLT, BOXX float64
-		QQQ, GLD                   float64
+		VTI, QQQM, SOXX, XLK, QUAL, GLDM, TLT, BOXX float64
+		QQQ, GLD                                    float64
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	*t = Ticket{VTI: raw.VTI, QQQM: raw.QQQM + raw.QQQ, GLDM: raw.GLDM + raw.GLD, TLT: raw.TLT, BOXX: raw.BOXX}
+	*t = Ticket{
+		VTI: raw.VTI, QQQM: raw.QQQM + raw.QQQ, SOXX: raw.SOXX, XLK: raw.XLK, QUAL: raw.QUAL,
+		GLDM: raw.GLDM + raw.GLD, TLT: raw.TLT, BOXX: raw.BOXX,
+	}
 	return nil
 }
 
-// Sum returns the total of the five weights, 100 for a complete target.
-func (t Ticket) Sum() float64 { return t.asWeights().Sum() }
+// Sum returns the total of the eight weights, 100 for a complete target.
+func (t Ticket) Sum() float64 { return t.Stocks() + t.GLDM + t.TLT + t.BOXX }
 
 // IsZero reports whether no weight is set.
 func (t Ticket) IsZero() bool { return t == Ticket{} }
 
-// Stocks returns the stock allocation: VTI plus QQQM.
-func (t Ticket) Stocks() float64 { return t.VTI + t.QQQM }
+// Stocks returns the stock allocation: the five equity funds together.
+func (t Ticket) Stocks() float64 { return t.VTI + t.QQQM + t.SOXX + t.XLK + t.QUAL }
 
 // Of returns the weight of a trading fund. A reference fund has no weight
 // on a ticket, and neither has any other symbol.
@@ -95,6 +103,12 @@ func (t Ticket) Of(symbol string) float64 {
 		return t.VTI
 	case "QQQM":
 		return t.QQQM
+	case "SOXX":
+		return t.SOXX
+	case "XLK":
+		return t.XLK
+	case "QUAL":
+		return t.QUAL
 	case "GLDM":
 		return t.GLDM
 	case "TLT":
@@ -105,36 +119,67 @@ func (t Ticket) Of(symbol string) float64 {
 	return 0
 }
 
-// Check reports what is wrong with a ticket, or "": the general rules of a
-// target (see Weights.Check) and QQQM at 70% of the stock allocation, VTI
-// at 30% (page 23).
-func (t Ticket) Check() string {
-	if msg := t.asWeights().Check(); msg != "" {
-		return msg
+// add puts weight on a trading fund; any other symbol is ignored.
+func (t *Ticket) add(symbol string, w float64) {
+	switch symbol {
+	case "VTI":
+		t.VTI = roundWeight(t.VTI + w)
+	case "QQQM":
+		t.QQQM = roundWeight(t.QQQM + w)
+	case "SOXX":
+		t.SOXX = roundWeight(t.SOXX + w)
+	case "XLK":
+		t.XLK = roundWeight(t.XLK + w)
+	case "QUAL":
+		t.QUAL = roundWeight(t.QUAL + w)
 	}
-	if math.Abs(t.QQQM-NasdaqShare*t.Stocks()) > 1e-6 {
-		return "the stock allocation is not 70% QQQM and 30% VTI"
+}
+
+// Winner names the fund holding the momentum sleeve on a ticket that
+// follows the rule, and reports whether one does: the stock allocation is
+// 70% QQQM, 5% VTI and 25% in a single candidate. A ticket with no stocks
+// follows the rule with no winner.
+func (t Ticket) Winner() (string, bool) {
+	stocks := t.Stocks()
+	if stocks == 0 {
+		return "", true
+	}
+	for _, c := range Candidates {
+		want := Ticket{}
+		want.add("QQQM", CoreNasdaq*stocks)
+		want.add("VTI", CoreBroad*stocks)
+		want.add(c.Trade, SleeveShare*stocks)
+		same := true
+		for _, f := range TradingFunds[:5] {
+			if math.Abs(t.Of(f)-want.Of(f)) > 1e-6 {
+				same = false
+			}
+		}
+		if same {
+			return c.Trade, true
+		}
+	}
+	return "", false
+}
+
+// Check reports what is wrong with a ticket, or "": no weight is negative,
+// the weights sum to 100, TLT and BOXX are not both held (page 31), and
+// the stock allocation is 70% QQQM, 5% VTI and 25% in one momentum
+// candidate (page 8).
+func (t Ticket) Check() string {
+	for _, f := range TradingFunds {
+		if v := t.Of(f); v < 0 || v != v {
+			return "a weight is negative"
+		}
+	}
+	switch {
+	case math.Abs(t.Sum()-100) > 1e-6:
+		return "the weights do not sum to 100%"
+	case t.TLT > 0 && t.BOXX > 0:
+		return "TLT and BOXX are both held"
+	}
+	if _, ok := t.Winner(); !ok {
+		return "the stock allocation is not 70% QQQM, 5% VTI and 25% in one momentum winner"
 	}
 	return ""
-}
-
-// asWeights is the ticket with its weights in the reference funds' places,
-// for the rules the two share.
-func (t Ticket) asWeights() Weights {
-	return Weights{VTI: t.VTI, QQQ: t.QQQM, GLD: t.GLDM, TLT: t.TLT, BOXX: t.BOXX}
-}
-
-// NasdaqShare is the part of the stock allocation the investment portfolio
-// puts in the Nasdaq-100 fund; the rest is VTI (page 2). The two paper
-// accounts that choose the model keep the stock funds equal, and that does
-// not change.
-const NasdaqShare = 0.70
-
-// Invest turns a model's target into the investment portfolio's ticket
-// (page 2): the same stock total with 70% of it in QQQM and 30% in VTI,
-// the whole gold weight in GLDM, and the defensive funds at the model's
-// own weights. A 70% stock target becomes 49% QQQM and 21% VTI.
-func Invest(model Weights) Ticket {
-	w := model.WithNasdaq(NasdaqShare)
-	return Ticket{VTI: w.VTI, QQQM: w.QQQ, GLDM: w.GLD, TLT: w.TLT, BOXX: w.BOXX}
 }

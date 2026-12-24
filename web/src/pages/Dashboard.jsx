@@ -178,12 +178,13 @@ function ModelCard({ o }) {
   return (
     <div className="card">
       <h2>Strategy</h2>
-      <span className="sub">HHF2026 follows whichever of its two models led over the last twelve months, with 70% of its stocks in QQQM and 30% in VTI, and its gold in GLDM.</span>
+      <span className="sub">HHF2026 follows whichever of its two models led over the last twelve months, with 70% of its stocks in QQQM, 5% in VTI and 25% in the quarter’s momentum winner, and its gold in GLDM.</span>
       <dl className="facts">
         <dt>Selected</dt>
         <dd><b>{a.model}</b>{a.since ? ` since ${date(a.since)}` : ''}</dd>
         <dt>Target</dt>
         <dd>{weights(a.target)}</dd>
+        {a.winner && <><dt>Momentum winner</dt><dd>{a.winner}</dd></>}
         <dt><Key color="var(--s-cpi)" />CPIGuided</dt>
         <dd>{fixed(m.cpiGuided, 2)} <span className="muted">paper value</span></dd>
         <dt><Key color="var(--s-weekly)" />WeeklyRatio</dt>

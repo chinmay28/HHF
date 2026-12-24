@@ -134,10 +134,10 @@ export function daysBetween(from, to) {
   return dayNumber(to) - dayNumber(from)
 }
 
-// weights writes a target the way it is read out: 27% VTI · 63% QQQM ·
-// 5% GLDM for a ticket, 45% VTI · 45% QQQ · 5% GLD for a model's own
-// target, which is in the reference funds.
-export function weights(w, order = ['VTI', 'QQQM', 'QQQ', 'GLDM', 'GLD', 'TLT', 'BOXX']) {
+// weights writes a target the way it is read out: 4.5% VTI · 63% QQQM ·
+// 22.5% QUAL · 5% GLDM for a ticket, 45% VTI · 45% QQQ · 5% GLD for a
+// model's own target, which is in the reference funds.
+export function weights(w, order = ['VTI', 'QQQM', 'QQQ', 'SOXX', 'XLK', 'QUAL', 'GLDM', 'GLD', 'TLT', 'BOXX']) {
   if (!w) return '–'
   const out = order.filter((f) => w[f] > 0).map((f) => `${points(w[f])} ${f}`)
   return out.length ? out.join(' · ') : '–'

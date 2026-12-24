@@ -46,6 +46,7 @@ import (
 	"github.com/chinmay28/HHF/internal/market"
 	"github.com/chinmay28/HHF/internal/paper"
 	"github.com/chinmay28/HHF/internal/prices"
+	"github.com/chinmay28/HHF/internal/sleeve"
 	"github.com/chinmay28/HHF/internal/store"
 	"github.com/chinmay28/HHF/internal/strategy"
 )
@@ -776,6 +777,11 @@ func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
 		if next := app.Models(doc, req.To).Through.Add(1); next < req.From {
 			req.From = next
 		}
+		// And far enough back for the momentum ranking in view, which
+		// reads 127 sessions, if any of those closes is missing.
+		if first := sleeve.Wanted(doc.Prices, req.To); !first.IsZero() && first < req.From {
+			req.From = first
+		}
 	}
 	if req.From > req.To || req.To.Sub(req.From) > 366*25 {
 		fail(w, http.StatusBadRequest, "the date range is not usable")
@@ -783,7 +789,8 @@ func (s *server) fetchPrices(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Symbols) == 0 {
 		// The reference funds for the models, the trading funds for the
-		// account, and whatever else it is compared with.
+		// account, the momentum candidates, and whatever else it is
+		// compared with.
 		req.Symbols = append(append([]string{}, strategy.AllFunds...), doc.Settings.Benchmarks...)
 	}
 	if len(req.Symbols) > 25 {
@@ -1026,6 +1033,9 @@ func (s *server) calcCPIGuided(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "the ratio and its mean must be above zero")
 		return
 	}
+	if in.Winner == "" {
+		in.Winner = s.winner()
+	}
 	writeJSON(w, http.StatusOK, strategy.CPIGuidedTarget(in))
 }
 
@@ -1051,8 +1061,13 @@ func (s *server) calcWeeklyRatio(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"flags":   flags,
 		"weights": weights,
-		"invest":  strategy.Invest(weights),
+		"invest":  strategy.Invest(weights, s.winner()),
 	})
+}
+
+// winner is the momentum sleeve's fund today, for the calculators.
+func (s *server) winner() string {
+	return app.Sleeve(s.doc(), day.FromTime(s.cfg.Now())).Winner()
 }
 
 func (s *server) rebalance(w http.ResponseWriter, r *http.Request) {
@@ -1132,7 +1147,7 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) guide(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", `inline; filename="HHF2026-QQQM70-VTI30-Investor-Guide.pdf"`)
+	w.Header().Set("Content-Disposition", `inline; filename="HHF2026-Momentum25-Investor-Guide.pdf"`)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	_, _ = w.Write(s.cfg.Guide)
 }
