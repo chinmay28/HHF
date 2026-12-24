@@ -17,12 +17,13 @@ import (
 // too young for it. Minis is the one exception: the last six years again
 // with the trading funds' own prices.
 //
-// The guide publishes the portfolio as it is invested, with 70% of its
-// stocks in the Nasdaq-100, as a table of results (page 13) and as monthly
-// returns (pages 31 and 32); its line here is built from those returns.
-// The other month-by-month values are the original study's, with the
-// stock funds equal (page 24), which is what the tracker this record was
-// taken from charted.
+// The guide publishes the portfolio as it is invested, with the momentum
+// sleeve, as a table of results (page 14) and as monthly returns (pages 35
+// and 36); its line here is built from those returns. The 70/30 portfolio
+// it replaced is kept the same way, from the previous guide's returns. The
+// other month-by-month values are the original study's, with the stock
+// funds equal (page 26), which is what the tracker this record was taken
+// from charted.
 type Backtest struct {
 	Note string `json:"note"`
 	// Tables are the guide's results, the invested portfolio's first.
@@ -31,9 +32,20 @@ type Backtest struct {
 	// value per month.
 	Months []string         `json:"months"`
 	Series []BacktestSeries `json:"series"`
-	// Minis is the strategy from 2021 with QQQM and GLDM (page 33). It
+	// Minis is the strategy from 2021 with QQQM and GLDM (page 37). It
 	// covers the last months of Months, from First on.
 	Minis *BacktestMinis `json:"minis,omitempty"`
+	// Allocations is what the backtest's portfolio was to hold at each
+	// year's final close (page 34).
+	Allocations *BacktestAllocations `json:"allocations,omitempty"`
+}
+
+// BacktestAllocations is the backtest's target at a list of closes, oldest
+// first, as the guide prints them: rounded to a tenth of a percent, so a
+// row can sum a tenth off 100.
+type BacktestAllocations struct {
+	Note string       `json:"note"`
+	Rows []TargetStep `json:"rows"`
 }
 
 // BacktestMinis is the simulation with the trading funds' own prices: one

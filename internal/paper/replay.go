@@ -8,6 +8,7 @@ import (
 
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/market"
+	"github.com/chinmay28/HHF/internal/sleeve"
 	"github.com/chinmay28/HHF/internal/strategy"
 )
 
@@ -25,13 +26,26 @@ type Obs struct {
 	// Missing names the funds with no close on file. A row with any cannot
 	// be applied.
 	Missing []string
+	// SleeveClose and SleeveDiv are the same for SOXX, XLK and QUAL, in
+	// SleeveFunds order, zero where not on file. Only the funded portfolios
+	// that hold the momentum sleeve read them; the two selection accounts
+	// never do, and a row is applied without them.
+	SleeveClose [3]float64
+	SleeveDiv   [3]float64
 }
+
+// SleeveFunds are the momentum candidates outside the models' five funds.
+var SleeveFunds = [3]string{"SOXX", "XLK", "QUAL"}
 
 // Options adjust a replay.
 type Options struct {
 	// Funded, if set, starts the funded portfolios on that date, or on the
 	// first session recorded after it: see Funded.
 	Funded day.Day
+	// Sleeve lists the sessions the momentum sleeve moved to another fund
+	// on, oldest first: see the sleeve package. Before the first of them
+	// the investment portfolio holds its stocks 70/30.
+	Sleeve []sleeve.Change
 }
 
 // Funded holds the paper portfolios that begin from cash when the investor
@@ -44,21 +58,32 @@ type Options struct {
 // and at no other time, paying the model's cost on what it trades:
 // CPIGuided's changes at a month's first open, WeeklyRatio's at its eligible
 // closes, and a change of model at the first open after the month-end that
-// chose it (page 5). Its first purchase is free, as in the guide's study
-// (page 23).
+// chose it (page 5), and a new momentum winner at its quarter's first open
+// (page 8). Its first purchase is free, as in the guide's study (page 24).
+//
+// The portfolios that hold the momentum sleeve need SOXX's, XLK's or
+// QUAL's closes while one of those is the winner. Where one is not on
+// file they stop, and their values are zero from that session on:
+// Result.SleeveHalt says why. The others carry on.
 type Funded struct {
 	// HHF2026 is the strategy as it is invested: the selected model's
-	// target with 70% of its stocks in QQQ and 30% in VTI.
+	// target with 70% of its stocks in QQQ, 5% in VTI and 25% in the
+	// momentum winner (70/30 before the sleeve began).
 	HHF2026 float64 `json:"hhf2026"`
-	// Original makes the same switches with the stock funds equal, which
-	// tests the change in the stock mix (page 21).
+	// Legacy makes the same switches with 70% of its stocks in QQQ and 30%
+	// in VTI, which tests what the momentum sleeve adds (page 22).
+	Legacy float64 `json:"legacy"`
+	// Original makes them with the stock funds equal, which tests the
+	// larger Nasdaq-100 weight and the sleeve together.
 	Original float64 `json:"original"`
-	// CPIGuided and WeeklyRatio are each model alone with 70/30 stocks,
-	// which tests the work of switching.
+	// CPIGuided and WeeklyRatio are each model alone with the momentum
+	// stock mix, which tests the work of switching.
 	CPIGuided   float64 `json:"cpiGuided"`
 	WeeklyRatio float64 `json:"weeklyRatio"`
+	// CPIGuidedLegacy is CPIGuided alone with 70/30 stocks.
+	CPIGuidedLegacy float64 `json:"cpiGuidedLegacy"`
 	// CPIGuidedEqual is CPIGuided alone with the stock funds equal: the
-	// simpler rule the review compares the strategy with (page 21).
+	// simpler rule the review compares the strategy with (page 22).
 	CPIGuidedEqual float64 `json:"cpiGuidedEqual"`
 }
 
@@ -85,6 +110,9 @@ const (
 	Hold      = "hold"
 	Switch    = "switch"
 	Rebalance = "rebalance"
+	// Rotate is a quarter's first open at which neither model's target
+	// changes and the momentum sleeve moves to another fund.
+	Rotate = "rotate"
 )
 
 // MonthEnd is the record of a month's final close: the evidence the manual
@@ -94,15 +122,21 @@ type MonthEnd struct {
 	// Effective is the next session, at whose open the decision applies.
 	Effective day.Day `json:"effective"`
 	// Action is Switch if the model changes, Rebalance if CPIGuided stays
-	// selected and adopted a new target, and Hold otherwise.
+	// selected and adopted a new target, Rotate if only the momentum
+	// winner changes, and Hold otherwise. Whatever changes at one open is
+	// one trade, to Invest.
 	Action   string         `json:"action"`
 	Previous strategy.Model `json:"previous"`
 	Model    strategy.Model `json:"model"`
 	// Target is the selected model's adopted target, as its paper account
-	// holds it, and Invest the same for the investment portfolio: 70% of
-	// the stocks in QQQ and 30% in VTI.
-	Target strategy.Weights `json:"target"`
-	Invest strategy.Ticket  `json:"invest"`
+	// holds it, and Invest the same for the investment portfolio, with the
+	// momentum winner in force at the Effective open. Winner is that fund,
+	// empty before the sleeve began, and WinnerChanged whether it differs
+	// from the one held at this close.
+	Target        strategy.Weights `json:"target"`
+	Invest        strategy.Ticket  `json:"invest"`
+	Winner        string           `json:"winner,omitempty"`
+	WinnerChanged bool             `json:"winnerChanged,omitempty"`
 
 	CPIGuided   float64 `json:"cpiGuided"`
 	WeeklyRatio float64 `json:"weeklyRatio"`
@@ -190,6 +224,18 @@ type Ready struct {
 	Invest  strategy.Ticket  `json:"invest"`
 }
 
+// TargetStep is the investment portfolio's target from one session's close
+// until the next step: the selected model's adopted target as it is
+// invested, with the momentum winner then in force. A target CPIGuided
+// adopted at a month-end is not in force until the next open, and is not
+// shown before it.
+type TargetStep struct {
+	Date   day.Day         `json:"date"`
+	Model  strategy.Model  `json:"model"`
+	Winner string          `json:"winner,omitempty"`
+	Target strategy.Ticket `json:"target"`
+}
+
 // Halt says where and why the replay stopped short of the date asked for.
 type Halt struct {
 	Date   day.Day `json:"date"`
@@ -239,9 +285,16 @@ type Result struct {
 	WeeklyRatioInvest strategy.Ticket  `json:"weeklyRatioInvest"`
 	CPIGuidedHeld     strategy.Weights `json:"cpiGuidedHeld"`
 	WeeklyRatioHeld   strategy.Weights `json:"weeklyRatioHeld"`
+	// Winner is the momentum sleeve's fund, as traded: the one held, or to
+	// be held from the latest ranking's open. It is empty before the
+	// sleeve began. The Invest targets here all use it.
+	Winner string `json:"winner,omitempty"`
 	// Funded is the session the funded portfolios began at, zero if they
 	// have not.
 	Funded day.Day `json:"funded,omitempty"`
+	// SleeveHalt is set if the funded portfolios that hold the momentum
+	// sleeve stopped for want of a price: where, and which.
+	SleeveHalt *Halt `json:"sleeveHalt,omitempty"`
 	// OpenTrade is true when CPIGuided adopted a target at the last
 	// month-end and its paper account has yet to trade it.
 	OpenTrade bool `json:"openTrade"`
@@ -256,6 +309,11 @@ type Result struct {
 	MonthEnds []MonthEnd   `json:"monthEnds"`
 	Months    []MonthValue `json:"months"`
 	Cycles    []Cycle      `json:"cycles"`
+
+	// Targets is what the investment portfolio was to hold, as a list of
+	// steps: the target in force at the snapshot, then one entry for each
+	// session that closed on a different one (guide, page 33).
+	Targets []TargetStep `json:"targets"`
 
 	// Pending is the last month-end's decision while its open is still
 	// ahead. NextCycle is WeeklyRatio's next eligible close and Ready its
@@ -299,19 +357,28 @@ func roleOf(d day.Day) role {
 // rebalance resets marked positions to a target, charging the model's cost
 // on every dollar traded.
 func rebalance(v, target Vec) Vec {
-	total := v.Sum()
+	rebalanceTo(v[:], target[:])
+	return v
+}
+
+// rebalanceTo is rebalance on positions of any width, in place.
+func rebalanceTo(v, target []float64) {
+	var total float64
+	for _, x := range v {
+		total += x
+	}
 	var traded float64
 	for i := range v {
 		traded += math.Abs(v[i] - total*target[i])
 	}
-	var out Vec
 	for i := range v {
-		out[i] = (total - costRate*traded) * target[i]
+		v[i] = (total - costRate*traded) * target[i]
 	}
-	return out
 }
 
-func different(a, b Vec) bool {
+func different(a, b Vec) bool { return differ(a[:], b[:]) }
+
+func differ(a, b []float64) bool {
 	for i := range a {
 		if math.Abs(a[i]-b[i]) >= sameWeight {
 			return true
@@ -425,6 +492,61 @@ type state struct {
 	fundFrom      day.Day
 	lastMonthEnd  *MonthEnd
 	lastProcessed day.Day
+
+	// The momentum sleeve: every change, those still to come, the winner
+	// in force, whether it moved during the session being applied, the
+	// last close seen for each sleeve fund (zero if the session before had
+	// none), and where the portfolios holding the sleeve stopped.
+	// held2 is CPIGuided's target as traded: t2 from the open after the
+	// month-end that adopted it.
+	held2        Vec
+	all, changes []sleeve.Change
+	winner       string
+	winnerMoved  bool
+	sleevePrev   [3]float64
+	sleeveHalt   *Halt
+}
+
+// step records the investment portfolio's target at a session's close if
+// it is not the one already in force.
+func (s *state) step(d day.Day, res *Result) {
+	model := s.held2
+	if s.active == strategy.WeeklyRatio {
+		model = s.t4
+	}
+	t := TargetStep{Date: d, Model: s.active, Winner: s.winner, Target: strategy.Invest(model.Weights(), s.winner)}
+	if n := len(res.Targets); n > 0 {
+		if last := res.Targets[n-1]; last.Model == t.Model && last.Winner == t.Winner && last.Target == t.Target {
+			return
+		}
+	}
+	res.Targets = append(res.Targets, t)
+}
+
+// advance applies the sleeve's changes that have taken effect by a
+// session's open, or by its close.
+func (s *state) advance(d day.Day, close bool) {
+	for len(s.changes) > 0 {
+		c := s.changes[0]
+		if c.Date > d || (c.Date == d && c.AtClose && !close) {
+			return
+		}
+		s.winner, s.winnerMoved = c.Winner, true
+		s.changes = s.changes[1:]
+	}
+}
+
+// winnerAt is the winner in force at a session's open, or at its close,
+// whether or not the replay has reached it.
+func winnerAt(changes []sleeve.Change, d day.Day, close bool) string {
+	w := ""
+	for _, c := range changes {
+		if c.Date > d || (c.Date == d && c.AtClose && !close) {
+			break
+		}
+		w = c.Winner
+	}
+	return w
 }
 
 // due reports whether a session has to be recorded, and why.
@@ -489,6 +611,8 @@ func (s *state) apply(o Obs, r role, res *Result) {
 	if r.first {
 		s.active = s.next
 	}
+	s.winnerMoved = false
+	s.advance(d, false)
 	var gross, toOpen Vec
 	for i := range gross {
 		gross[i] = (o.Close[i] + o.Div[i]) / s.prev[i]
@@ -501,9 +625,11 @@ func (s *state) apply(o Obs, r role, res *Result) {
 	through := func(v Vec) Vec { return earn(v, gross) }
 	trade := r.first && s.open2
 	s.fund(o, r, gross, toOpen)
+	s.advance(d, true)
 	if trade {
 		s.a = atOpen(s.a)
 		s.open2 = false
+		s.held2 = s.t2
 	} else {
 		s.a = through(s.a)
 	}
@@ -519,17 +645,31 @@ func (s *state) apply(o Obs, r role, res *Result) {
 		// A funded portfolio that is following WeeklyRatio takes the new
 		// target at this close too.
 		for i := range s.tracks {
-			if t := &s.tracks[i]; s.funded != 0 && s.modelOf(t) == strategy.WeeklyRatio {
-				if w := s.want(t); different(w, t.held) {
-					t.v, t.held = rebalance(t.v, w), w
+			if t := &s.tracks[i]; s.funded != 0 && !t.dead && s.modelOf(t) == strategy.WeeklyRatio {
+				if w := s.want(t); differ(w[:], t.held[:]) {
+					rebalanceTo(t.v[:], w[:])
+					t.held = w
 				}
 			}
 		}
 		res.Cycles = append(res.Cycles, Cycle{
 			Date: d, Signal: s.lastWeek, Changed: changed,
-			Target: s.t4.Weights(), Invest: strategy.Invest(s.t4.Weights()), Active: s.active,
+			Target: s.t4.Weights(), Invest: strategy.Invest(s.t4.Weights(), s.winner), Active: s.active,
 		})
 	}
+	// A winner that takes over at a close, as the sleeve's first did, is
+	// traded there by the portfolios that hold the sleeve.
+	if s.winnerMoved && s.funded != 0 {
+		for i := range s.tracks {
+			if t := &s.tracks[i]; t.momentum && !t.dead {
+				if w := s.want(t); differ(w[:], t.held[:]) {
+					rebalanceTo(t.v[:], w[:])
+					t.held = w
+				}
+			}
+		}
+	}
+	s.settle(o)
 
 	ratio := o.Close[0] / o.Close[2]
 	if r.week {
@@ -563,48 +703,80 @@ func (s *state) apply(o Obs, r role, res *Result) {
 			Candidate: pct(stock), Adopted: change, StockTarget: pct(2 * s.t2[0]),
 			CPIMonth: month, CPICarried: carried,
 		}
+		me.Winner = winnerAt(s.all, r.next, false)
+		me.WinnerChanged = me.Winner != s.winner
 		switch {
 		case s.next != s.active:
 			me.Action = Switch
 		case s.next == strategy.CPIGuided && change:
 			me.Action = Rebalance
+		case me.WinnerChanged:
+			me.Action = Rotate
 		}
 		me.Target = s.target(s.next).Weights()
-		me.Invest = strategy.Invest(me.Target)
+		me.Invest = strategy.Invest(me.Target, me.Winner)
 		res.MonthEnds = append(res.MonthEnds, me)
 		s.lastMonthEnd = &res.MonthEnds[len(res.MonthEnds)-1]
 	}
+	s.step(d, res)
 	s.prev = o.Close
 	s.lastProcessed = d
 	m := Mark{Date: d, CPIGuided: s.a.Sum(), WeeklyRatio: s.b.Sum(), Active: s.active, MonthEnd: r.month}
 	if s.funded != 0 {
+		t := s.tracks
 		m.Funded = &Funded{
-			HHF2026: s.tracks[0].v.Sum(), Original: s.tracks[1].v.Sum(),
-			CPIGuided: s.tracks[2].v.Sum(), WeeklyRatio: s.tracks[3].v.Sum(),
-			CPIGuidedEqual: s.tracks[4].v.Sum(),
+			HHF2026: t[0].value(), Legacy: t[1].value(), Original: t[2].value(),
+			CPIGuided: t[3].value(), WeeklyRatio: t[4].value(),
+			CPIGuidedLegacy: t[5].value(), CPIGuidedEqual: t[6].value(),
 		}
 	}
 	res.Marks = append(res.Marks, m)
 }
 
+// wide is one number per fund a funded portfolio can hold: the models' five
+// in Funds order, then SOXX, XLK and QUAL.
+type wide [8]float64
+
+// slot is where each momentum candidate, as traded, sits in a wide.
+var slot = map[string]int{"VTI": 0, "QQQM": 1, "SOXX": 5, "XLK": 6, "QUAL": 7}
+
 // track is one funded portfolio.
 type track struct {
 	// follow is the model it holds, or empty for whichever is selected.
 	follow strategy.Model
-	// qqq is the part of its stock allocation it puts in QQQ.
-	qqq float64
+	// momentum is true if it divides its stocks as the investment
+	// portfolio does: 70% QQQ, 5% VTI and 25% in the sleeve's winner.
+	// Otherwise qqq is the part of its stock allocation it puts in QQQ.
+	momentum bool
+	qqq      float64
 	// v is its positions' values and held the target it last traded to.
-	v, held Vec
+	v, held wide
+	// dead is set once a price it needed was not on file.
+	dead bool
+}
+
+// value is what the portfolio is worth, zero once it has stopped.
+func (t *track) value() float64 {
+	if t.dead {
+		return 0
+	}
+	var sum float64
+	for _, x := range t.v {
+		sum += x
+	}
+	return sum
 }
 
 // newTracks lists the funded portfolios in the order Funded's fields are
 // filled from.
 func newTracks() []track {
 	return []track{
-		{qqq: strategy.NasdaqShare},
+		{momentum: true},
+		{qqq: strategy.CoreNasdaq},
 		{qqq: 0.5},
-		{follow: strategy.CPIGuided, qqq: strategy.NasdaqShare},
-		{follow: strategy.WeeklyRatio, qqq: strategy.NasdaqShare},
+		{follow: strategy.CPIGuided, momentum: true},
+		{follow: strategy.WeeklyRatio, momentum: true},
+		{follow: strategy.CPIGuided, qqq: strategy.CoreNasdaq},
 		{follow: strategy.CPIGuided, qqq: 0.5},
 	}
 }
@@ -618,22 +790,46 @@ func (s *state) modelOf(t *track) strategy.Model {
 
 // want is the target a funded portfolio should hold now: its model's
 // adopted target with the stock allocation divided its own way.
-func (s *state) want(t *track) Vec {
-	w := s.target(s.modelOf(t))
-	stocks := w[0] + w[1]
-	w[1] = t.qqq * stocks
-	w[0] = stocks - w[1]
+func (s *state) want(t *track) wide {
+	m := s.target(s.modelOf(t))
+	var w wide
+	copy(w[:], m[:])
+	stocks := m[0] + m[1]
+	if !t.momentum {
+		w[1] = t.qqq * stocks
+		w[0] = stocks - w[1]
+		return w
+	}
+	w[1] = strategy.CoreNasdaq * stocks
+	w[0] = strategy.CoreBroad * stocks
+	i, ok := slot[s.winner]
+	if !ok {
+		i = 0 // no winner yet: the sleeve stays in VTI, which is 70/30
+	}
+	w[i] += strategy.SleeveShare * stocks
 	return w
 }
 
 // fund advances the funded portfolios through a session's open and close.
 // A trade at the open needs the opening prices of VTI, QQQ and GLD, which
 // the observation log carries; with them on file it is made there, and
-// otherwise at the session's close, which the guide found makes little
-// difference (page 20). TLT and BOXX have no opening price in the log and
-// are traded at their previous close.
+// otherwise at the session's close. The other funds have no opening price
+// in the log and are traded at their previous close.
 func (s *state) fund(o Obs, r role, gross, toOpen Vec) {
 	opens := o.Open[0] > 0 && o.Open[1] > 0 && o.Open[2] > 0
+	// The session's growth for all eight funds. A sleeve fund's is unknown
+	// (NaN) without its close today and at the session before.
+	var g, to wide
+	copy(g[:], gross[:])
+	copy(to[:], toOpen[:])
+	for j := range SleeveFunds {
+		g[5+j], to[5+j] = math.NaN(), 1
+		if c, p := o.SleeveClose[j], s.sleevePrev[j]; c > 0 && p > 0 {
+			if q := (c + o.SleeveDiv[j]) / p; q > 0.50 && q < 1.80 {
+				g[5+j] = q
+			}
+		}
+	}
 	if s.funded == 0 {
 		if s.fundFrom == 0 || o.Date < s.fundFrom {
 			return
@@ -646,8 +842,8 @@ func (s *state) fund(o Obs, r role, gross, toOpen Vec) {
 			t.held = s.want(t)
 			for j := range t.v {
 				t.v[j] = FundedBase * t.held[j]
-				if opens {
-					t.v[j] *= gross[j] / toOpen[j]
+				if opens && t.v[j] != 0 {
+					t.v[j] *= g[j] / to[j]
 				}
 			}
 		}
@@ -655,16 +851,63 @@ func (s *state) fund(o Obs, r role, gross, toOpen Vec) {
 	}
 	for i := range s.tracks {
 		t := &s.tracks[i]
+		if t.dead {
+			continue
+		}
 		w := s.want(t)
 		switch {
-		case !r.first || !different(w, t.held):
-			t.v = earn(t.v, gross)
+		case !r.first || !differ(w[:], t.held[:]):
+			earnWide(&t.v, g)
 		case opens:
-			t.v, t.held = tradeAtOpen(t.v, w, gross, toOpen), w
+			for j := range t.v {
+				t.v[j] *= to[j]
+			}
+			rebalanceTo(t.v[:], w[:])
+			for j := range t.v {
+				if t.v[j] != 0 {
+					t.v[j] *= g[j] / to[j]
+				}
+			}
+			t.held = w
 		default:
-			t.v, t.held = rebalance(earn(t.v, gross), w), w
+			earnWide(&t.v, g)
+			rebalanceTo(t.v[:], w[:])
+			t.held = w
 		}
 	}
+}
+
+// earnWide marks a funded portfolio through a session. A fund it does not
+// hold needs no price.
+func earnWide(v *wide, g wide) {
+	for j := range v {
+		if v[j] != 0 {
+			v[j] *= g[j]
+		}
+	}
+}
+
+// settle closes a session for the portfolios that hold the sleeve: any
+// whose value is no longer a number held a fund with no price and stops
+// here, and the sleeve funds' closes are kept for the next session.
+func (s *state) settle(o Obs) {
+	for i := range s.tracks {
+		t := &s.tracks[i]
+		if t.dead || !math.IsNaN(t.value()) {
+			continue
+		}
+		t.dead = true
+		if s.sleeveHalt == nil {
+			name := "its momentum fund"
+			for j, f := range SleeveFunds {
+				if t.held[5+j] > 0 {
+					name = f
+				}
+			}
+			s.sleeveHalt = &Halt{Date: o.Date, Reason: "the paper portfolios that hold the momentum sleeve stop here: " + name + " has no usable close on file for this session or the one before"}
+		}
+	}
+	s.sleevePrev = o.SleeveClose
 }
 
 // earn marks positions through a session.
@@ -676,7 +919,7 @@ func earn(v, gross Vec) Vec {
 }
 
 // tradeAtOpen marks positions to the open, resets them to a target there,
-// and lets the new positions earn the rest of the session (page 23).
+// and lets the new positions earn the rest of the session (page 24).
 func tradeAtOpen(v, target, gross, toOpen Vec) Vec {
 	for i := range v {
 		v[i] *= toOpen[i]
@@ -709,7 +952,7 @@ func (s *state) week(d day.Day, ratio, vti float64) Week {
 	s.flags, s.wt = weekly(ratio, s.flags, w.Weak, w.BondsQualify)
 	w.Flags = s.flags
 	w.Signal = s.wt.Weights()
-	w.Invest = strategy.Invest(w.Signal)
+	w.Invest = strategy.Invest(w.Signal, s.winner)
 	return w
 }
 
@@ -725,7 +968,7 @@ func (s *state) week(d day.Day, ratio, vti float64) Week {
 func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt Options) Result {
 	s := &state{
 		prev: seed.Closes, a: seed.V2, b: seed.V4,
-		t2: seed.Adopted2, t4: seed.Adopted4, wt: seed.W4,
+		t2: seed.Adopted2, t4: seed.Adopted4, wt: seed.W4, held2: seed.Adopted2,
 		weeks:  append([][2]float64(nil), seed.Weeks...),
 		flags:  seed.Flags,
 		tlt:    seed.TLT,
@@ -735,6 +978,7 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 		lastWeek: seed.Date, lastProcessed: seed.Date,
 		exDates: map[day.Day]bool{}, cpi: map[string]float64{},
 		fundFrom: opt.Funded,
+		all:      opt.Sleeve, changes: opt.Sleeve,
 	}
 	for _, d := range seed.ExDates {
 		s.exDates[d] = true
@@ -762,6 +1006,7 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 	// The snapshot's own evidence: its weekly reading, and the month-end
 	// before it with the selection that was then in force.
 	res.Weeks = []Week{seedWeek(seed)}
+	s.step(seed.Date, &res)
 	retCPI, retWeekly, gap := compare(s.vals)
 	last := s.vals[len(s.vals)-1]
 	if y, m, err := parseMonth(last.Month); err == nil {
@@ -769,7 +1014,8 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 		res.MonthEnds = []MonthEnd{{
 			Date: close, Effective: market.Next(close), Action: Hold,
 			Previous: s.active, Model: s.active,
-			Target: s.target(s.active).Weights(), Invest: strategy.Invest(s.target(s.active).Weights()),
+			Target: s.target(s.active).Weights(), Invest: strategy.Invest(s.target(s.active).Weights(), winnerAt(s.all, market.Next(close), false)),
+			Winner:    winnerAt(s.all, market.Next(close), false),
 			CPIGuided: last.CPIGuided, WeeklyRatio: last.WeeklyRatio,
 			RetCPIGuided: retCPI, RetWeeklyRatio: retWeekly, Gap: gap, Borderline: borderline(gap),
 			Ratio: s.ratios[len(s.ratios)-1], Mean: mean(s.ratios),
@@ -803,8 +1049,12 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 	res.Active, res.Next = s.active, s.next
 	res.StockTarget = pct(2 * s.t2[0])
 	res.CPIGuidedTarget, res.WeeklyRatioTarget = s.t2.Weights(), s.t4.Weights()
-	res.CPIGuidedInvest, res.WeeklyRatioInvest = strategy.Invest(res.CPIGuidedTarget), strategy.Invest(res.WeeklyRatioTarget)
+	if n := len(s.all); n > 0 {
+		res.Winner = s.all[n-1].Winner
+	}
+	res.CPIGuidedInvest, res.WeeklyRatioInvest = strategy.Invest(res.CPIGuidedTarget, res.Winner), strategy.Invest(res.WeeklyRatioTarget, res.Winner)
 	res.Funded = s.funded
+	res.SleeveHalt = s.sleeveHalt
 	res.CPIGuidedHeld, res.WeeklyRatioHeld = s.a.Shares(), s.b.Shares()
 	res.OpenTrade = s.open2
 	res.Week = res.Weeks[len(res.Weeks)-1]
@@ -843,7 +1093,7 @@ func Replay(seed Seed, obs []Obs, cpi map[string]float64, through day.Day, opt O
 		// The week before the eligible one is complete, so its signal is the
 		// one the review will use. A month-end still ahead of the review can
 		// change which model the strategy follows by then.
-		rd := Ready{Date: res.NextCycle, Signal: s.lastWeek, Changed: different(s.wt, s.t4), Target: s.wt.Weights(), Invest: strategy.Invest(s.wt.Weights())}
+		rd := Ready{Date: res.NextCycle, Signal: s.lastWeek, Changed: different(s.wt, s.t4), Target: s.wt.Weights(), Invest: strategy.Invest(s.wt.Weights(), winnerAt(s.all, res.NextCycle, true))}
 		if !monthEndFirst {
 			rd.Model = s.next
 		}
@@ -883,7 +1133,7 @@ func seedWeek(seed Seed) Week {
 	w := Week{
 		Date: seed.Date, Ratio: seed.Closes[0] / seed.Closes[2], Flags: seed.Flags,
 		VTI: seed.Closes[0], VTIAvg: mean(vs), TLT: seed.TLT, TLTAvg: mean(ts),
-		Signal: seed.W4.Weights(), Invest: strategy.Invest(seed.W4.Weights()),
+		Signal: seed.W4.Weights(), Invest: strategy.Invest(seed.W4.Weights(), ""),
 	}
 	w.Weak = w.VTI < w.VTIAvg
 	w.BondsQualify = w.TLT >= w.TLTAvg

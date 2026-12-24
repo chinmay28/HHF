@@ -7,7 +7,7 @@ import { money, num, date, monthName, fixed, parseNumber } from '../format.js'
 
 const OPENS = ['VTI', 'QQQ', 'GLD'] // CPIGuided's paper account trades at these funds' opens
 // What each fund's prices are for.
-const USE = { QQQ: 'reference: signals only', GLD: 'reference: signals only', QQQM: 'traded: values the account', GLDM: 'traded: values the account' }
+const USE = { QQQ: 'reference: signals only', GLD: 'reference: signals only', QQQM: 'traded: values the account', GLDM: 'traded: values the account', SOXX: 'momentum candidate', XLK: 'momentum candidate', QUAL: 'momentum candidate' }
 
 const WHY = {
   week: 'the week’s last close',
@@ -45,7 +45,7 @@ export default function Prices() {
 
   return (
     <>
-      <PageHead title="Prices" sub="Closing prices value the account and drive the two models. The models need the five funds’ closes on the sessions their rules run on.">
+      <PageHead title="Prices" sub="Closing prices value the account and drive the two models. The models need their five funds’ closes on the sessions their rules run on; the momentum ranking needs SOXX, XLK and QUAL too, for the 127 sessions to each quarter’s end.">
         {session.canFetch && <button type="button" onClick={fetchNow} disabled={act.busy}>{act.busy ? 'Working…' : 'Fetch latest prices'}</button>}
       </PageHead>
       <div className="stack">
@@ -100,7 +100,8 @@ function Needs({ m }) {
 const emptyRow = () => ({ close: '', open: '', dividend: '' })
 
 // SessionForm enters one session's prices at once: the five funds the
-// models read, and the two traded in place of QQQ and GLD.
+// models read, the two traded in place of QQQ and GLD, and the three the
+// momentum sleeve ranks beside them.
 function SessionForm({ p, need, asOf }) {
   const start = need && need.date <= asOf ? need.date : asOf
   const [when, setWhen] = useState(start)
@@ -149,7 +150,7 @@ function SessionForm({ p, need, asOf }) {
     <form className="card stack" onSubmit={submit}>
       <div>
         <h2>Enter a session</h2>
-        <span className="sub">Opens are needed only on a month’s first session, and a dividend only on its ex-date (cash per share). {REFERENCE_NOTE} The models need the first five; QQQM and GLDM only value what you hold.</span>
+        <span className="sub">Opens are needed only on a month’s first session, and a dividend only on its ex-date (cash per share). {REFERENCE_NOTE} The models need the first five; QQQM and GLDM only value what you hold. SOXX, XLK and QUAL are ranked each quarter, dividends included, and one of them may be held.</span>
       </div>
       <div className="form">
         <Field label="Session date"><input type="date" value={when} max={asOf} onChange={(e) => e.target.value && setWhen(e.target.value)} /></Field>

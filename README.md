@@ -120,10 +120,10 @@ Your record is one file, `hhf.json`; **Settings → Backup** downloads a copy.
 |---|---|
 | **Home** | Value, total and unrealized gain, realized gain and income this year, time-weighted and money-weighted return, deepest fall. Two rings — what you hold now and the selected model's target — with each fund's share against its target, largest holding first. Alerts for what the strategy needs you to do or enter next. |
 | **Trades** | Buys, sells, dividends (with a reinvested purchase in one step), interest, deposits, withdrawals, fees and splits. A sale can preview its tax under each lot method before you record it. CSV import and export. Open lots. |
-| **Compare** | Your return against paper portfolios begun on your first day — HHF2026, the original equal-weight HHF2026, and each model alone — each fund bought and held, and fixed mixes, with what your own deposits would be worth in each fund. Drawdown. Monthly returns a calendar year to a page: HHF2026, your account, the strategy with QQQM and GLDM, each model alone, and VTI, the Nasdaq-100 and gold. The guide's simulated history, 2005–2026, with HHF2026 itself drawn from its published monthly returns and gold bought and held drawn from fetched prices. Every chart zooms: buttons for the usual spans, From and To dates for any other, closer / wider / earlier / later, or drag across it with a mouse (double-click for everything). In a window the comparison lines restart at its first day, and a table gives each one's gain over it. |
+| **Compare** | Your return against paper portfolios begun on your first day — HHF2026, the 70/30 and equal-weight versions it replaced, and each model alone — each fund bought and held, and fixed mixes, with what your own deposits would be worth in each fund. Drawdown. Monthly returns a calendar year to a page: HHF2026, your account, the strategy with QQQM and GLDM, each model alone, and VTI, the Nasdaq-100 and gold. The guide's simulated history, 2005–2026, with HHF2026 itself drawn from its published monthly returns, gold bought and held drawn from fetched prices, and the simulated target allocation at each year's end as stacked bars. Every chart zooms: buttons for the usual spans, From and To dates for any other, closer / wider / earlier / later, or drag across it with a mouse (double-click for everything). In a window the comparison lines restart at its first day, and a table gives each one's gain over it. |
 | **Tax** | The year netted the way Schedule D does it: short-term, long-term and gold (collectibles, 28%), the $3,000 loss limit, carryovers, wash sales, net investment income tax and state tax. Each lot's tax if sold today against waiting for long-term treatment. A sale simulator. Losses worth harvesting. How much extra short-term gain the stock mix's historical lead can absorb. |
-| **Strategy** | Which model is selected and the target to invest in (70% of its stocks in QQQM, 30% in VTI, gold in GLDM). Both paper models' values, the month-end record with the gap that drives selection, WeeklyRatio's gold steps and trend checks, the dates the rules run on, rebalance orders for your account with the tax each sale adds, a calculator for each model, and the 36-month review with its three comparisons. |
-| **Prices** | Closing prices for the five funds the models read and the two traded in place of QQQ and GLD (and opens and dividends on the sessions that need them), by hand, by CSV, in the tracker's observation-log format, or fetched. Monthly CPI. |
+| **Strategy** | Which model is selected and the target to invest in (70% of its stocks in QQQM, 5% in VTI, 25% in the quarter's momentum winner, gold in GLDM). The momentum sleeve: the winner, the ranking behind it and the next ranking date. The target allocation over time as a stacked chart. Both paper models' values, the month-end record with the gap that drives selection, WeeklyRatio's gold steps and trend checks, the dates the rules run on, rebalance orders for your account with the tax each sale adds, a calculator for each model, and the 36-month review with its comparisons. |
+| **Prices** | Closing prices for the five funds the models read, the two traded in place of QQQ and GLD and the three momentum candidates (and opens and dividends on the sessions that need them), by hand, by CSV, in the tracker's observation-log format, or fetched. Monthly CPI. |
 
 ![Compare: the account against the models and the funds](docs/screenshots/compare.jpg)
 
@@ -192,8 +192,21 @@ phone) or connects to a server you run elsewhere. See
 
 HHF2026 holds whichever of two rule-based models led over the last twelve
 months, switching only when the lead is more than one point. Whatever share
-the selected model gives to stocks is invested **70% in QQQM and 30% in VTI**;
-gold (in **GLDM**), bonds and BOXX are held at the model's own weights.
+the selected model gives to stocks is invested **70% in QQQM, 5% in VTI and
+25% in the quarter's momentum winner**; gold (in **GLDM**), bonds and BOXX are
+held at the model's own weights.
+
+**The momentum sleeve ("Momentum 25").** At each quarter's final close five
+funds are ranked on their total return over the last 126 sessions: SOXX, XLK,
+QQQ, VTI and QUAL. The winner holds the sleeve from the next session's open
+until the next quarter-end, even if every fund fell; an exact tie goes to the
+first in that order. A QQQ win is bought as QQQM (95% of the stocks in QQQM,
+5% in VTI) and a VTI win leaves 30% of the stocks in VTI. The sleeve changes
+the stock funds only: which model is selected, the stock total, gold and the
+defense are untouched. It started once, off-calendar, at the December 24,
+2026 close with QUAL, from the December 23 ranking printed in the guide. If
+the closes a ranking needs are not on file the app says so, keeps the last
+winner, and makes the ranking on its original cutoff once they are.
 
 **Trade QQQM and GLDM. QQQ and GLD are reference funds.** The models, their
 paper accounts and every backtest are worked out in QQQ and GLD, whose
@@ -202,7 +215,8 @@ signals only and never go on an order ticket. Orders, targets, holdings
 and the live comparisons use QQQM and GLDM, which hold the same things at
 a lower fee. The app keeps the two apart:
 
-- Targets and rebalance orders name VTI, QQQM, GLDM, TLT and BOXX.
+- Targets and rebalance orders name VTI, QQQM, SOXX, XLK, QUAL, GLDM, TLT
+  and BOXX.
 - The models' gold ratio is always VTI ÷ GLD. GLDM trades near a fifth of
   GLD's price, so a GLDM price there would switch every gold step on.
 - QQQ or GLD already held counts as the same exposure: a change of ticker
@@ -220,24 +234,24 @@ a lower fee. The app keeps the two apart:
   reads the ratio weekly and trades on a four-week schedule.
 
 The selection itself is made from two **paper accounts**, one per model,
-that hold VTI and QQQ equally and pay 0.10% on every dollar traded. The 70/30
-mix, deposits and withdrawals never enter that comparison.
+that hold VTI and QQQ equally and pay 0.10% on every dollar traded. The
+momentum sleeve, deposits and withdrawals never enter that comparison.
 
 The full description is the investor guide, included as
-[docs/HHF2026-QQQM70-VTI30-Investor-Guide.pdf](docs/HHF2026-QQQM70-VTI30-Investor-Guide.pdf)
+[docs/HHF2026-Momentum25-Investor-Guide.pdf](docs/HHF2026-Momentum25-Investor-Guide.pdf)
 and opened with the **Guide** button at the top of every page. The fund
 review, [docs/HHF2026-2027-Fund-Review.pdf](docs/HHF2026-2027-Fund-Review.pdf),
 sets out why orders use QQQM and GLDM and is opened from the monthly
-returns table on Compare. Two companion documents are in `docs/` as
+returns table on Compare; it was written for the earlier 70/30 stock mix. Two companion documents are in `docs/` as
 supplied: the agent manual and the single-file tracker.
 
 **Names and editions.** The guide and this app say CPIGuided and WeeklyRatio.
 The agent manual and the tracker in `docs/` were written for the earlier
 edition: they call the models "Split V2" and "V4" (and the hybrid "V5"), and
-they invest the stocks equally. The app takes from them only what the 70/30
-edition leaves unchanged — the paper accounts, their snapshot and the
+they invest the stocks equally. The app takes from them only what the
+Momentum 25 edition leaves unchanged — the paper accounts, their snapshot and the
 observation-log format — and reads either set of names. The guide's own
-70/30 tracker file is not in this repository.
+tracker file is not in this repository.
 
 The app runs both models itself. It starts from the manual's snapshot
 (December 18, 2026) and replays every session since from the prices on file,
@@ -246,26 +260,33 @@ never typed in. The replay of the two paper accounts is a Go port of the
 reference program in the manual, and is tested against that program session
 by session.
 
-From the day your account is funded the app also runs five **paper
+From the day your account is funded the app also runs seven **paper
 portfolios** by the guide's trading rules, for the comparisons its review
-asks for: HHF2026 as invested, the original HHF2026 with equal stock funds,
-each model alone at 70/30, and CPIGuided alone with equal stock funds. The
-Compare page draws them; the Strategy page's review sets your account against
-the three the guide names.
+asks for: HHF2026 as invested, the legacy HHF2026 at 70/30, the original
+HHF2026 with equal stock funds, each model alone with the momentum sleeve,
+and CPIGuided alone at 70/30 and with equal stock funds. The Compare page
+draws them; the Strategy page's review sets your account against the five
+the guide names. The portfolios that hold the sleeve need SOXX, XLK and QUAL
+closes for every session; where one is missing they stop there and the page
+says so.
 
 The **simulated history** on the Compare page is the guide's: its tables of
-results, HHF2026's own monthly returns from 2005 (pages 31 and 32, printed
-to two decimals, so the line they compound to ends within 0.05% of the
-published $336,762), the month-by-month values of the original equal-weight
-study, and the returns of the same strategy with QQQM and GLDM since those
-funds' histories allow it (page 33, from January 2021).
+results, HHF2026's own monthly returns from 2005 (pages 35 and 36, printed
+to one decimal, so the line they compound to ends within half a percent of
+the published $412,189), the 70/30 portfolio it replaced from the previous
+guide's returns, the month-by-month values of the original equal-weight
+study, the target allocation at each year's final close (page 34), and the
+returns of the same strategy with QQQM and GLDM since those funds' histories
+allow it (page 37, from January 2021).
 
 For this the models need the **five reference funds' closes** (VTI, QQQ, GLD, TLT,
 BOXX; never QQQM's or GLDM's) on the sessions their rules run on — each week's last session, each
 month's first and last, and distribution ex-dates — plus **opens** for VTI,
 QQQ and GLD on a month's first session, **dividends** on ex-dates, and the
-monthly **CPI-U** level. The Prices page says exactly which session is needed
-next. If a required session is missing the models stop there and say so; they
+monthly **CPI-U** level. The momentum ranking needs, for each of its five
+funds, the **127 session closes** up to the quarter's end and any dividends
+between them (the first fetch reaches back about six months for them). The
+Prices page says exactly which session is needed next. If a required session is missing the models stop there and say so; they
 never guess.
 
 ![Strategy: month-end decisions and WeeklyRatio's reading](docs/screenshots/strategy.jpg)
@@ -316,7 +337,7 @@ never guess.
 - **Paper results are not real results.** The models pay a modeled 0.10% on
   each trade and no tax.
 - **Splits**: record a split of a fund you hold as a Split transaction. The
-  models do not adjust prices for splits; if one of the five funds splits,
+  models do not adjust prices for splits; if one of the funds they read splits,
   the replay stops at the jump rather than misread it.
 - Nothing here is investment or tax advice.
 

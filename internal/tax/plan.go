@@ -187,7 +187,7 @@ func SimulateSale(p Profile, txns []ledger.Txn, opt ledger.Options, sale ledger.
 	return out, nil
 }
 
-// LeadBudget answers the question on page 22 of the guide: how much extra
+// LeadBudget answers the question on page 23 of the guide: how much extra
 // short-term gain can be realized in a year before the extra tax absorbs an
 // advantage the strategy is expected to earn.
 type LeadBudget struct {
@@ -203,7 +203,7 @@ type LeadBudget struct {
 }
 
 // Budget computes the budget for a balance and an annual lead given as a
-// fraction (0.00354 for the guide's 0.354 point).
+// fraction (0.01304 for the guide's $1,304 on $100,000).
 func Budget(p Profile, balance dec.D, lead float64) LeadBudget {
 	b := LeadBudget{Lead: balance.Mul(dec.FromFloat(lead)).RoundCents()}
 	if r := p.ShortRate(); r > 0 {

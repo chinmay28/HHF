@@ -5,7 +5,9 @@ import { Load, PageHead, Notice, Status, Field, Gain, Key, Tile } from '../ui/bi
 import ZoomChart from '../charts/ZoomChart.jsx'
 import { REFERENCE_NOTE } from '../series.js'
 import GapBars from '../charts/GapBars.jsx'
-import { money, points, num, fixed, date, shortDate, monthName, dayNumber, weights, parseNumber } from '../format.js'
+import AllocationChart from '../charts/AllocationChart.jsx'
+import { stocksOf } from '../charts/stack.js'
+import { money, points, num, fixed, signedPct, date, shortDate, monthName, dayNumber, weights, parseNumber } from '../format.js'
 
 const WHY = {
   week: 'the week’s last close',
@@ -13,7 +15,7 @@ const WHY = {
   'month-open': 'the month’s first session',
   'ex-date': 'a distribution’s ex-date',
 }
-const ACTION = { hold: 'Hold', switch: 'Switch', rebalance: 'Rebalance' }
+const ACTION = { hold: 'Hold', switch: 'Switch', rebalance: 'Rebalance', rotate: 'New winner' }
 
 export default function Strategy() {
   const { asOf, session } = useApp()
@@ -21,7 +23,7 @@ export default function Strategy() {
   const guide = useAction()
   return (
     <>
-      <PageHead title="Strategy" sub="HHF2026 runs two rule-based models on paper and holds whichever led over the last twelve months, with 70% of its stocks in QQQM and 30% in VTI, and its gold in GLDM.">
+      <PageHead title="Strategy" sub="HHF2026 runs two rule-based models on paper and holds whichever led over the last twelve months. Of its stocks, 70% are in QQQM, 5% in VTI and 25% in the quarter’s momentum winner; its gold is in GLDM.">
         {session.hasGuide && (
           <button type="button" className="plain" disabled={guide.busy} onClick={() => guide.run(openGuide, { quiet: true })}>Open the guide (PDF)</button>
         )}
@@ -33,6 +35,8 @@ export default function Strategy() {
           <>
             <Standing s={s} />
             <Now s={s} />
+            <Momentum s={s} />
+            <Targets m={s.models} />
             <MonthEnds m={s.models} />
             <Weekly s={s} />
             <Rebalance s={s} asOf={asOf} />
@@ -65,10 +69,17 @@ function Standing({ s }) {
     )
   }
   return (
-    <Notice link={<a href="#/prices">Prices ›</a>}>
-      The models are run through {date(m.through)}.
-      {need ? ` Next session to record: ${date(need.date)} (${wants}).` : ''}
-    </Notice>
+    <>
+      <Notice link={<a href="#/prices">Prices ›</a>}>
+        The models are run through {date(m.through)}.
+        {need ? ` Next session to record: ${date(need.date)} (${wants}).` : ''}
+      </Notice>
+      {m.sleeveHalt && (
+        <Notice level="warn" link={<a href="#/prices">Enter prices ›</a>}>
+          The paper portfolios that hold the momentum sleeve stop at {date(m.sleeveHalt.date)}: {m.sleeveHalt.reason}. The two models and the selection are not affected.
+        </Notice>
+      )}
+    </>
   )
 }
 
@@ -91,6 +102,8 @@ function Now({ s }) {
           <dd><b>{weights(a.target)}</b></dd>
           <dt>The model’s own</dt>
           <dd>{weights(a.modelTarget)} <span className="muted">stock funds equal, on paper</span></dd>
+          <dt>Momentum winner</dt>
+          <dd>{a.winner ? <><b>{a.winner}</b> <span className="muted">holds 25% of the stocks{a.winner === 'QQQM' || a.winner === 'VTI' ? ', on top of its core share' : ''}</span></> : <span className="muted">none yet: the sleeve stays in VTI</span>}</dd>
           {a.targetAsOf && <><dt>Target set</dt><dd>{date(a.targetAsOf)}</dd></>}
         </dl>
         {p && (
@@ -98,7 +111,9 @@ function Now({ s }) {
             <b>{date(p.date)} month-end:</b>{' '}
             {p.action === 'switch' && <>switch from {p.previous} to {p.model} at the {date(p.effective)} open. New target {weights(p.invest)}.</>}
             {p.action === 'rebalance' && <>CPIGuided’s stock target moved to {points(p.stockTarget)}. Rebalance at the {date(p.effective)} open to {weights(p.invest)}.</>}
+            {p.action === 'rotate' && <>keep {p.model}; the momentum sleeve moves to {p.winner}. Rebalance at the {date(p.effective)} open to {weights(p.invest)}.</>}
             {p.action === 'hold' && <>keep {p.model}. Nothing to trade at the {date(p.effective)} open.</>}
+            {p.winnerChanged && p.action !== 'rotate' && p.action !== 'hold' && <> The momentum sleeve moves to {p.winner} at the same open.</>}
             {' '}Gap {p.gap > 0 ? '+' : ''}{fixed(p.gap, 4)} points.
             {p.borderline && ' The gap is close to a hurdle: check the inputs before trading.'}
           </Notice>
@@ -150,6 +165,122 @@ function Now({ s }) {
   )
 }
 
+// Momentum is the sleeve: a quarter of the stocks, held in whichever of
+// five funds returned most over the 126 sessions to the quarter's end.
+function Momentum({ s }) {
+  const list = (s.sleeve && s.sleeve.decisions) || []
+  const last = list[list.length - 1]
+  if (!last) return null
+  const ranked = list.slice().reverse().find((d) => d.ranking && d.ranking.length)
+  const next = s.nextRank
+  const order = (s.candidates || []).map((c) => c.signal).join(', ')
+  return (
+    <div className="card stack">
+      <div>
+        <h2>Momentum sleeve</h2>
+        <span className="sub">
+          A quarter of the stocks goes to the fund that returned most, dividends included, over the 126 sessions to the quarter’s last close. The winner is bought at the next open and kept until the next quarter-end, even if every fund fell. It changes the stock funds only: the model, the stock total, gold and the defense are untouched.
+        </span>
+      </div>
+      {last.missing && (
+        <Notice level="action" link={<a href="#/prices">Enter prices ›</a>}>
+          <b>The {date(last.close)} ranking cannot be made:</b> {last.missing}. {last.winner} stays the winner until it can; the ranking is then made on the original cutoff.
+        </Notice>
+      )}
+      <div className="tiles">
+        <Tile label="Winner" value={last.winner} note={last.missing ? 'carried forward' : `${last.effective > s.asOf ? 'from' : 'since'} the ${date(last.effective)} ${last.atClose ? 'close' : 'open'}`} />
+        <Tile label="Ranked at" value={ranked ? date(ranked.close) : '–'} note={ranked && ranked.launch ? 'the one-time launch ranking' : 'the quarter’s last close'} />
+        <Tile label="Next ranking" value={next && next.close ? date(next.close) : '–'} note={next && next.nextOpen ? `traded at the ${date(next.nextOpen)} open` : ''} />
+      </div>
+      {ranked && (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>Rank</th><th className="left">Ranked on</th><th className="left">Bought as</th><th>126-session return</th></tr></thead>
+            <tbody>
+              {ranked.ranking.map((r) => (
+                <tr key={r.signal} className={r.rank === 1 ? 'total' : undefined}>
+                  <td>{r.rank}</td>
+                  <td className="left">{r.signal}</td>
+                  <td className="left">{r.trade}{r.rank === 1 && <> <span className="badge">winner</span></>}</td>
+                  <td><Gain percent={r.return} places={4} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="sub">
+        A QQQ win puts the sleeve in QQQM (95% of the stocks, with 5% in VTI); a VTI win puts 30% of the stocks in VTI. An exact tie goes to the first of {order}.
+      </p>
+      {list.length > 1 && (
+        <details>
+          <summary>Rankings so far</summary>
+          <div className="scroll">
+            <table>
+              <thead><tr><th>Ranking close</th><th>Traded</th><th className="left">Winner</th><th className="left">Changed</th><th className="left">Returns</th></tr></thead>
+              <tbody>
+                {list.slice().reverse().map((d) => (
+                  <tr key={d.close}>
+                    <td>{date(d.close)}</td>
+                    <td>{date(d.effective)} {d.atClose ? 'close' : 'open'}</td>
+                    <td className="left"><b>{d.winner}</b></td>
+                    <td className="left">{d.missing ? <span className="badge warn">data required</span> : d.changed ? <span className="badge">Changed</span> : <span className="muted">No</span>}</td>
+                    <td className="left">{(d.ranking || []).map((r) => `${r.signal} ${signedPct(r.return)}`).join(' · ') || '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+    </div>
+  )
+}
+
+// Targets is the invested target through time: one step for every change
+// of model, of the model's own target, or of the momentum winner.
+function Targets({ m }) {
+  const steps = m.targets || []
+  if (!steps.length) return null
+  return (
+    <div className="card stack">
+      <div>
+        <h2>Target allocation over time</h2>
+        <span className="sub">
+          What the strategy said to hold at each session’s close since the {date(m.seeded)} snapshot, through {date(m.through)}. Every column adds to 100%. A target takes effect on the session shown, never before it.
+        </span>
+      </div>
+      <AllocationChart steps={steps} end={m.through} label="Target allocation by fund over time, as a share of the portfolio" />
+      <details>
+        <summary>Table</summary>
+        <TargetTable rows={steps.slice().reverse()} first="From" />
+      </details>
+    </div>
+  )
+}
+
+export function TargetTable({ rows, first = 'Date' }) {
+  const funds = ['QQQM', 'VTI', 'SOXX', 'XLK', 'QUAL', 'GLDM', 'TLT', 'BOXX'].filter((f) => rows.some((r) => r.target[f] > 0))
+  return (
+    <div className="scroll" style={{ maxHeight: 420 }}>
+      <table>
+        <thead><tr><th>{first}</th><th className="left">Model</th><th className="left">Winner</th>{funds.map((f) => <th key={f}>{f}</th>)}<th>Stocks</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.date}>
+              <td>{date(r.date)}</td>
+              <td className="left">{r.model}</td>
+              <td className="left">{r.winner || '–'}</td>
+              {funds.map((f) => <td key={f}>{r.target[f] > 0 ? fixed(r.target[f], 1) : <span className="muted">–</span>}</td>)}
+              <td>{fixed(stocksOf(r.target), 1)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 const roundAll = (w) => Object.fromEntries(Object.entries(w || {}).map(([k, v]) => [k, Math.round(v * 10) / 10]))
 
 // MonthEnds is the record of every month-end decision: the two twelve-month
@@ -170,7 +301,7 @@ function MonthEnds({ m }) {
         <table>
           <thead>
             <tr>
-              <th>Month-end</th><th>CPIGuided 12 mo</th><th>WeeklyRatio 12 mo</th><th>Gap</th><th className="left">Selected</th><th className="left">Action</th>
+              <th>Month-end</th><th>CPIGuided 12 mo</th><th>WeeklyRatio 12 mo</th><th>Gap</th><th className="left">Selected</th><th className="left">Winner</th><th className="left">Action</th>
               <th>VTI/GLD</th><th>18-mo mean</th><th>Inflation</th><th>Formula</th><th>Stock target</th>
             </tr>
           </thead>
@@ -182,6 +313,7 @@ function MonthEnds({ m }) {
                 <td><Gain percent={r.retWeeklyRatio} /></td>
                 <td>{r.gap > 0 ? '+' : ''}{fixed(r.gap, 4)}{r.borderline && <> <span className="badge warn">close</span></>}</td>
                 <td className="left"><Key color={r.model === 'CPIGuided' ? 'var(--s-cpi)' : 'var(--s-weekly)'} />{r.model}</td>
+                <td className="left">{r.winner || '–'}{r.winnerChanged && <> <span className="badge">new</span></>}</td>
                 <td className="left">
                   {r.action === 'hold' ? <span className="muted">Hold</span> : <span className="badge">{ACTION[r.action] || r.action}</span>}
                 </td>
@@ -505,7 +637,7 @@ function GovernanceCard({ g }) {
     <div className="card stack">
       <div>
         <h2>Review</h2>
-        <span className="sub">Decided in advance: look again at the portfolio after 36 months or five model changes, whichever comes first.</span>
+        <span className="sub">Decided in advance: look again at the portfolio after 36 months or five model changes, whichever comes first. The momentum sleeve’s launch and its changes of winner do not count.</span>
       </div>
       {!g.launch ? <p className="muted">The clock starts with your first transaction.</p> : (
         <>
@@ -528,7 +660,7 @@ function GovernanceCard({ g }) {
           ))}
           {checks.length > 0 && <p className="sub">Each is run on paper from the day you started, through {date(checks[0].asOf)}, paying 0.10% on every dollar traded and no tax.</p>}
           {g.due
-            ? <Notice level="action"><b>The review is due</b>{g.reason ? ` (${g.reason})` : ''}. {VERDICT[g.status] || ''}</Notice>
+            ? <Notice level="action"><b>The review is due</b>{g.reason ? ` (${g.reason})` : ''}. {VERDICT[g.status] || ''}{g.stockSplit && ' It is also behind the original strategy with equal stock funds, so the stock split is to be reviewed too.'}</Notice>
             : checks.length === 0 && <p className="sub">The comparisons appear once prices are on file from your start date.</p>}
         </>
       )}

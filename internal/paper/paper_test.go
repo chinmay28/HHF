@@ -11,6 +11,7 @@ import (
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/market"
 	"github.com/chinmay28/HHF/internal/prices"
+	"github.com/chinmay28/HHF/internal/sleeve"
 	"github.com/chinmay28/HHF/internal/strategy"
 )
 
@@ -573,7 +574,7 @@ func TestFundedTrades(t *testing.T) {
 	if !near(hhf.v[0], vti, 1e-12) || !near(hhf.v[1], qqq, 1e-12) || hhf.v[2] != 5 || hhf.v[3] != 0 || hhf.v[4] != 5 {
 		t.Fatalf("after the first purchase = %v", hhf.v)
 	}
-	if eq := s.tracks[1]; !near(eq.v[0], 45*1.02/1.01, 1e-12) || !near(eq.v[1], 45*1.03/1.01, 1e-12) {
+	if eq := s.tracks[2]; !near(eq.v[0], 45*1.02/1.01, 1e-12) || !near(eq.v[1], 45*1.03/1.01, 1e-12) {
 		t.Fatalf("the equal-weight portfolio after its first purchase = %v", eq.v)
 	}
 
@@ -607,7 +608,7 @@ func TestFundedTrades(t *testing.T) {
 		t.Errorf("after the switch at the open = %v, want VTI %v QQQ %v", hhf.v, a, b)
 	}
 	// WeeklyRatio alone has nothing to trade and just earns the session.
-	if w := s.tracks[3]; !near(w.v[0], vti*1.111, 1e-12) || !near(w.v[2], 5*1.01, 1e-12) {
+	if w := s.tracks[4]; !near(w.v[0], vti*1.111, 1e-12) || !near(w.v[2], 5*1.01, 1e-12) {
 		t.Errorf("WeeklyRatio alone = %v", w.v)
 	}
 
@@ -697,7 +698,7 @@ func TestSeedValidation(t *testing.T) {
 
 func TestHistory(t *testing.T) {
 	h := History()
-	if len(h.Months) != 263 || h.Months[0] != "2005-01" || h.Months[262] != "2026-11" || len(h.Series) != 10 {
+	if len(h.Months) != 263 || h.Months[0] != "2005-01" || h.Months[262] != "2026-11" || len(h.Series) != 11 {
 		t.Fatalf("%d months, %d series", len(h.Months), len(h.Series))
 	}
 	// The manual's table (section 12): $10,000 became $286,368 under the
@@ -714,31 +715,19 @@ func TestHistory(t *testing.T) {
 	}
 
 	// The portfolio as invested is drawn from the guide's monthly returns
-	// (pages 31 and 32), which are printed to two decimals: compounded,
-	// they land within a tenth of a percent of the published $336,762.
+	// (pages 35 and 36), which are printed to one decimal: compounded, they
+	// land within half a percent of the published $412,189.
 	inv := h.Series[0]
-	if inv.Key != "hhf2026" || inv.Label != "HHF2026" || len(inv.Returns) != 263 {
+	if inv.Key != "hhf2026" || inv.Label != "HHF2026 Momentum 25" || len(inv.Returns) != 263 {
 		t.Fatalf("first series = %s %q with %d returns", inv.Key, inv.Label, len(inv.Returns))
 	}
-	if math.Abs(end["hhf2026"]/336762-1) > 0.001 {
+	if math.Abs(end["hhf2026"]/412189-1) > 0.005 {
 		t.Errorf("HHF2026 ends at %v", end["hhf2026"])
 	}
-	// What the guide says of them: 176 months up and 87 down, October 2008
-	// the worst at −16.13% and April 2020 the best at +13.44%; 2008 lost
-	// 20.57% and 2025 made 37.03%.
-	up, down := 0, 0
-	year := map[string]float64{}
-	for i, r := range inv.Returns {
-		if r > 0 {
-			up++
-		} else if r < 0 {
-			down++
-		}
-		y := h.Months[i][:4]
-		if _, ok := year[y]; !ok {
-			year[y] = 1
-		}
-		year[y] *= 1 + r/100
+	// The 70/30 portfolio it replaced is kept beside it, from the previous
+	// guide's returns: $336,762.
+	if old := h.Series[1]; old.Key != "legacy" || math.Abs(end["legacy"]/336762-1) > 0.001 {
+		t.Errorf("the legacy portfolio = %s ending at %v", old.Key, end["legacy"])
 	}
 	at := func(m string) float64 {
 		for i, x := range h.Months {
@@ -748,36 +737,50 @@ func TestHistory(t *testing.T) {
 		}
 		return math.NaN()
 	}
-	if up != 176 || down != 87 || at("2008-10") != -16.13 || at("2020-04") != 13.44 || at("2006-06") != -0.003 {
-		t.Errorf("%d up, %d down, Oct 2008 %v, Apr 2020 %v, Jun 2006 %v", up, down, at("2008-10"), at("2020-04"), at("2006-06"))
-	}
-	for y, want := range map[string]float64{"2005": 9.97, "2008": -20.57, "2009": 44.84, "2020": 42.50, "2022": -10.36, "2025": 37.03, "2026": 4.86} {
-		if got := (year[y] - 1) * 100; math.Abs(got-want) > 0.06 {
-			t.Errorf("%s: %.2f%%, the guide has %.2f%%", y, got, want)
-		}
+	if at("2008-10") != -16.1 || at("2026-04") != 20.1 || at("2026-11") != -6.7 {
+		t.Errorf("Oct 2008 %v, Apr 2026 %v, Nov 2026 %v", at("2008-10"), at("2026-04"), at("2026-11"))
 	}
 	if got := Compound(100, []float64{10, -50, 0}); len(got) != 3 || got[0] != 110 || got[1] != 55 || got[2] != 55 {
 		t.Errorf("Compound = %v", got)
 	}
 
-	// The same strategy with QQQM and GLDM from 2021 (page 33): 71 months,
-	// 50 up, and $5,000 became $13,605.60.
+	// The same strategy with QQQM and GLDM from 2021 (page 37): 71 months,
+	// and $10,000 became $30,511.
 	mn := h.Minis
 	if mn == nil || mn.First != "2021-01" || len(mn.Returns) != 71 || mn.Label == "" || mn.Note == "" {
 		t.Fatalf("minis = %+v", mn)
 	}
-	up = 0
-	for _, r := range mn.Returns {
-		if r > 0 {
-			up++
-		}
-	}
-	grown := Compound(5000, mn.Returns)
-	if up != 50 || math.Abs(grown[70]/13605.60-1) > 0.001 {
-		t.Errorf("minis: %d up, ending at %v", up, grown[70])
+	if grown := Compound(10000, mn.Returns); math.Abs(grown[70]/30511-1) > 0.005 {
+		t.Errorf("minis end at %v", grown[70])
 	}
 
-	// The guide's two tables (pages 13 and 24), the invested portfolio's
+	// The year-end targets (page 34): each is a target the rules can
+	// produce, to the tenth the guide prints.
+	al := h.Allocations
+	if al == nil || len(al.Rows) != 23 || al.Note == "" || al.Rows[0].Date.String() != "2004-12-31" || al.Rows[22].Date.String() != "2026-11-30" {
+		t.Fatalf("allocations = %+v", al)
+	}
+	for _, row := range al.Rows {
+		// Rounded to a tenth, a row can sum a little off 100; the sleeve
+		// holds a quarter of the stocks in the winner named.
+		stocks := row.Target.Stocks()
+		share := row.Target.Of(row.Winner) / stocks
+		want := strategy.SleeveShare
+		switch row.Winner {
+		case "QQQM":
+			want += strategy.CoreNasdaq
+		case "VTI":
+			want += strategy.CoreBroad
+		}
+		if math.Abs(row.Target.Sum()-100) > 0.25 || math.Abs(share-want) > 0.005 || (row.Target.TLT > 0 && row.Target.BOXX > 0) {
+			t.Errorf("%s: %+v sums to %v, %s is %.3f of the stocks", row.Date, row.Target, row.Target.Sum(), row.Winner, share)
+		}
+	}
+	if last := al.Rows[22]; last.Model != strategy.CPIGuided || last.Winner != "SOXX" || last.Target.SOXX != 19 || last.Target.GLDM != 24.1 {
+		t.Errorf("the last target = %+v", last)
+	}
+
+	// The guide's two tables (pages 14 and 26), the invested portfolio's
 	// first. Each row's final value is its compound rate applied to $10,000
 	// over the 263 months, to the precision the guide prints the rate at.
 	if len(h.Tables) != 2 || h.Tables[0].Key != "invested" || h.Tables[1].Key != "original" {
@@ -795,7 +798,7 @@ func TestHistory(t *testing.T) {
 		}
 	}
 	top := h.Tables[0].Rows[0]
-	if top.Label != "HHF2026" || top.CAGR != 17.41 || top.Drawdown != -34.69 || top.Final != 336762 {
+	if top.Label != "HHF2026 Momentum 25" || top.CAGR != 18.50 || top.Drawdown != -36.42 || top.Final != 412189 {
 		t.Errorf("the invested portfolio = %+v", top)
 	}
 	// The original study's table and its chart are the same simulation.
@@ -913,5 +916,218 @@ func TestGold(t *testing.T) {
 	}
 	if _, err := Gold(b, nil); err == nil {
 		t.Error("no history at all was accepted")
+	}
+}
+
+// withSleeve gives every observation closes for SOXX, XLK and QUAL: SOXX
+// up 1% a session, XLK flat, QUAL up 0.1%.
+func withSleeve(obs []Obs) []Obs {
+	out := append([]Obs(nil), obs...)
+	soxx, qual := 300.0, 50.0
+	for i := range out {
+		soxx *= 1.01
+		qual *= 1.001
+		out[i].SleeveClose = [3]float64{soxx, 250, qual}
+	}
+	return out
+}
+
+// The momentum sleeve changes what the funded portfolios hold and nothing
+// about the two selection accounts (guide, page 5).
+func TestSleeve(t *testing.T) {
+	seed := Default()
+	plain, cpi := loadB(t)
+	obs := withSleeve(plain)
+	through := day.MustParse("2027-12-31")
+	funded := day.MustParse("2026-12-22")
+	launch := sleeve.Change{Date: day.MustParse("2026-12-24"), Winner: "QUAL", AtClose: true}
+	rotate := sleeve.Change{Date: day.MustParse("2027-04-01"), Winner: "SOXX"}
+
+	base := Replay(seed, plain, cpi, through, Options{Funded: funded})
+	r := Replay(seed, obs, cpi, through, Options{Funded: funded, Sleeve: []sleeve.Change{launch, rotate}})
+	if r.Halt != nil || r.SleeveHalt != nil || len(r.Marks) != len(base.Marks) {
+		t.Fatalf("halt %+v, sleeve halt %+v, %d marks against %d", r.Halt, r.SleeveHalt, len(r.Marks), len(base.Marks))
+	}
+	if r.Winner != "SOXX" || base.Winner != "" {
+		t.Errorf("winners = %q, %q", r.Winner, base.Winner)
+	}
+	var prev Mark
+	for i, m := range r.Marks {
+		b := base.Marks[i]
+		// The selection accounts, the selection and the portfolios without
+		// the sleeve are the same to the last bit.
+		if m.CPIGuided != b.CPIGuided || m.WeeklyRatio != b.WeeklyRatio || m.Active != b.Active {
+			t.Fatalf("%s: the sleeve moved a selection account: %+v against %+v", m.Date, m, b)
+		}
+		f, g := m.Funded, b.Funded
+		if f == nil {
+			continue // before the funding date
+		}
+		if f.Legacy != g.Legacy || f.Original != g.Original || f.CPIGuidedLegacy != g.CPIGuidedLegacy || f.CPIGuidedEqual != g.CPIGuidedEqual {
+			t.Fatalf("%s: the sleeve moved a portfolio that does not hold it", m.Date)
+		}
+		// With no winner the sleeve sits in VTI, which is the 70/30 mix.
+		if !near(g.HHF2026, g.Legacy, 1e-9) || !near(g.CPIGuided, g.CPIGuidedLegacy, 1e-9) {
+			t.Fatalf("%s: without a winner HHF2026 is %v and the 70/30 portfolio %v", m.Date, g.HHF2026, g.Legacy)
+		}
+		switch {
+		case m.Date < launch.Date:
+			if !near(f.HHF2026, f.Legacy, 1e-9) {
+				t.Fatalf("%s: before the launch HHF2026 is %v and the 70/30 portfolio %v", m.Date, f.HHF2026, f.Legacy)
+			}
+		case m.Date == launch.Date:
+			// The launch trades at the close: the day's return is the
+			// 70/30 portfolio's, less the cost of moving 22.5% of the
+			// portfolio from VTI to QUAL, 0.10% a side.
+			cost := 1 - (f.HHF2026/prev.Funded.HHF2026)/(f.Legacy/prev.Funded.Legacy)
+			if !(cost > 0.00040 && cost < 0.00050) {
+				t.Errorf("the launch cost %.6f of the portfolio, want about 0.00045", cost)
+			}
+		case m.Date > launch.Date && near(f.HHF2026/prev.Funded.HHF2026, f.Legacy/prev.Funded.Legacy, 1e-12):
+			if m.Date > day.MustParse("2026-12-28") {
+				break // rarely, by chance
+			}
+			t.Errorf("%s: with QUAL in the sleeve HHF2026 earned exactly what the 70/30 portfolio did", m.Date)
+		}
+		prev = m
+	}
+	// SOXX's 1% a day shows from the April 1 open on.
+	last := r.Marks[len(r.Marks)-1].Funded
+	if !(last.HHF2026 > 1.2*last.Legacy) || !(last.CPIGuided > last.CPIGuidedLegacy) || !(last.WeeklyRatio > 0) {
+		t.Errorf("at the end = %+v", last)
+	}
+
+	// The month-end records carry the winner for the open they decide.
+	for _, me := range r.MonthEnds {
+		want := ""
+		switch {
+		case me.Effective >= rotate.Date:
+			want = "SOXX"
+		case me.Effective > launch.Date:
+			want = "QUAL"
+		}
+		if me.Winner != want || me.Invest != strategy.Invest(me.Target, want) {
+			t.Errorf("%s: winner %q, invest %+v", me.Date, me.Winner, me.Invest)
+		}
+		if msg := me.Invest.Check(); msg != "" {
+			t.Errorf("%s: %s", me.Date, msg)
+		}
+		// March 31 keeps the model and its target and moves the sleeve.
+		if me.Date == day.MustParse("2027-03-31") {
+			if me.Action != Rotate || !me.WinnerChanged || me.Invest.SOXX == 0 {
+				t.Errorf("March 31 = %+v", me)
+			}
+		} else if me.WinnerChanged || me.Action == Rotate {
+			t.Errorf("%s: a rotation with no change of winner: %+v", me.Date, me)
+		}
+	}
+	// The target over time: one step per change, each a sound ticket, in
+	// date order, and no CPIGuided target before the open it trades at.
+	steps := map[string]TargetStep{}
+	for i, st := range r.Targets {
+		steps[st.Date.String()] = st
+		if msg := st.Target.Check(); msg != "" {
+			t.Errorf("step %s: %s", st.Date, msg)
+		}
+		if i > 0 && (st.Date <= r.Targets[i-1].Date || (st.Target == r.Targets[i-1].Target && st.Model == r.Targets[i-1].Model)) {
+			t.Errorf("step %s repeats or precedes %s", st.Date, r.Targets[i-1].Date)
+		}
+	}
+	if first := r.Targets[0]; first.Date != seed.Date || first.Winner != "" || first.Target != (strategy.Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}) {
+		t.Errorf("first step = %+v", first)
+	}
+	if st, ok := steps["2026-12-24"]; !ok || st.Target != (strategy.Ticket{VTI: 4.5, QQQM: 63, QUAL: 22.5, GLDM: 5, BOXX: 5}) {
+		t.Errorf("the launch step = %+v", st)
+	}
+	if st, ok := steps["2027-04-01"]; !ok || st.Winner != "SOXX" || st.Target.SOXX == 0 || st.Target.QUAL != 0 {
+		t.Errorf("the rotation step = %+v", st)
+	}
+	// The June 30 month-end chooses CPIGuided; the step is July 1's.
+	if _, early := steps["2027-06-30"]; early {
+		t.Error("the switch shows a session before its open")
+	}
+	if st, ok := steps["2027-07-01"]; !ok || st.Model != strategy.CPIGuided {
+		t.Errorf("the switch step = %+v", st)
+	}
+	// CPIGuided's October 29 adoption trades at the November 1 open.
+	if _, early := steps["2027-10-29"]; early {
+		t.Error("an adopted target shows before the open it trades at")
+	}
+	if _, ok := steps["2027-11-01"]; !ok {
+		t.Error("no step at the November 1 open")
+	}
+
+	// Reviews and weekly signals are as invested on their own dates.
+	for _, c := range r.Cycles {
+		if (c.Date >= rotate.Date) != (c.Invest.SOXX > 0) || (c.Date >= launch.Date && c.Date < rotate.Date) != (c.Invest.QUAL > 0) {
+			t.Errorf("review %s invests as %+v", c.Date, c.Invest)
+		}
+	}
+	if r.WeeklyRatioInvest != strategy.Invest(r.WeeklyRatioTarget, "SOXX") || r.CPIGuidedInvest != strategy.Invest(r.CPIGuidedTarget, "SOXX") {
+		t.Errorf("the standing targets do not use the winner: %+v", r.WeeklyRatioInvest)
+	}
+}
+
+// A portfolio that holds the sleeve stops where its fund has no price, and
+// nothing else does.
+func TestSleeveWithoutPrices(t *testing.T) {
+	seed := Default()
+	plain, cpi := loadB(t)
+	through := day.MustParse("2027-03-31")
+	opt := Options{Funded: day.MustParse("2026-12-22"), Sleeve: []sleeve.Change{{Date: day.MustParse("2026-12-24"), Winner: "QUAL", AtClose: true}}}
+	base := Replay(seed, plain, cpi, through, Options{Funded: opt.Funded})
+
+	// No sleeve prices at all: the portfolios stop the session after QUAL
+	// is bought.
+	r := Replay(seed, plain, cpi, through, opt)
+	if r.Halt != nil || r.SleeveHalt == nil || r.SleeveHalt.Date != day.MustParse("2026-12-28") || !strings.Contains(r.SleeveHalt.Reason, "QUAL") {
+		t.Fatalf("halt %+v, sleeve halt %+v", r.Halt, r.SleeveHalt)
+	}
+	for i, m := range r.Marks {
+		b := base.Marks[i]
+		if m.CPIGuided != b.CPIGuided || m.WeeklyRatio != b.WeeklyRatio {
+			t.Fatalf("%s: a missing sleeve price moved a selection account", m.Date)
+		}
+		if m.Funded == nil {
+			continue // before the funding date
+		}
+		if m.Funded.Legacy != b.Funded.Legacy {
+			t.Fatalf("%s: a missing sleeve price moved the 70/30 portfolio", m.Date)
+		}
+		if stopped := m.Date >= r.SleeveHalt.Date; stopped != (m.Funded.HHF2026 == 0) || stopped != (m.Funded.CPIGuided == 0) || stopped != (m.Funded.WeeklyRatio == 0) {
+			t.Fatalf("%s: HHF2026 %v, CPIGuided %v", m.Date, m.Funded.HHF2026, m.Funded.CPIGuided)
+		}
+		for _, v := range []float64{m.Funded.HHF2026, m.Funded.CPIGuided, m.Funded.WeeklyRatio} {
+			if math.IsNaN(v) {
+				t.Fatalf("%s: a value that is not a number", m.Date)
+			}
+		}
+	}
+
+	// One missing close stops them there. A price that jumps like an
+	// unadjusted split does the same.
+	for name, spoil := range map[string]func(o *Obs){
+		"gap":   func(o *Obs) { o.SleeveClose[2] = 0 },
+		"split": func(o *Obs) { o.SleeveClose[2] /= 4 },
+	} {
+		obs := withSleeve(plain)
+		at := day.MustParse("2027-02-10")
+		for i := range obs {
+			if obs[i].Date == at {
+				spoil(&obs[i])
+			}
+		}
+		r := Replay(seed, obs, cpi, through, opt)
+		if r.SleeveHalt == nil || r.SleeveHalt.Date != at {
+			t.Errorf("%s: sleeve halt = %+v", name, r.SleeveHalt)
+		}
+	}
+	// A fund the portfolios do not hold needs no price.
+	obs := withSleeve(plain)
+	for i := range obs {
+		obs[i].SleeveClose[0], obs[i].SleeveClose[1] = 0, 0
+	}
+	if r := Replay(seed, obs, cpi, through, opt); r.SleeveHalt != nil {
+		t.Errorf("without SOXX and XLK, which are not held: %+v", r.SleeveHalt)
 	}
 }

@@ -5,14 +5,16 @@ import { fromReturns, fromValues, fromPoints, merged, yearsOf, yearTable } from 
 import { Load, PageHead, Notice, Gain, Key, Tile, Status, toneOf } from '../ui/bits.jsx'
 import Chips, { toggled } from '../ui/Chips.jsx'
 import ZoomChart, { useChartWindow } from '../charts/ZoomChart.jsx'
+import AllocationChart from '../charts/AllocationChart.jsx'
+import { TargetTable } from './Strategy.jsx'
 import { cropAll, domainOf, fit, perYear } from '../charts/window.js'
 import { sortSeries, styles } from '../series.js'
 import { money, money0, moneyCompact, pct, signedPct, fixed, date, dayNumber, fromDayNumber, monthName } from '../format.js'
 
 // The guide's monthly comparison: the original portfolio, both models alone
 // and VTI.
-const DEFAULT_ON = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'GLDM', 'Original']
-const BACKTEST_ON = ['hhf2026', 'weeklyRatio', 'cpiGuided', 'vti', 'qqq', 'gld']
+const DEFAULT_ON = ['account', 'HHF2026', 'WeeklyRatio', 'CPIGuided', 'VTI', 'GLDM', 'Legacy']
+const BACKTEST_ON = ['hhf2026', 'legacy', 'weeklyRatio', 'cpiGuided', 'vti', 'qqq', 'gld']
 const MONTHLY_ON = ['hhf2026', 'account', 'vti', 'qqq', 'gld']
 
 export default function Compare() {
@@ -21,7 +23,7 @@ export default function Compare() {
   const backtest = useLoad('/api/backtest')
   return (
     <>
-      <PageHead title="Compare" sub="Your account against the strategy on paper, the original equal-weight version, each model alone, and simply holding the funds." />
+      <PageHead title="Compare" sub="Your account against the strategy on paper, the versions it replaced, each model alone, and simply holding the funds." />
       <div className="stack">
         <Load state={perf}>
           {(p) => (p.points.length < 2
@@ -76,7 +78,7 @@ function Live({ p }) {
           <h2>{win ? `Return, ${span}` : 'Return since you started'}</h2>
           <span className="sub">
             Each line is the gain on money invested {win ? 'on the first day shown' : 'at your start date'}. Deposits and withdrawals do not move your line.
-            {paper && ' The strategy lines are paper portfolios begun that day, worked out in the reference funds QQQ and GLD: 70% of stocks in the Nasdaq-100 unless the name says 50/50.'}
+            {paper && ' The strategy lines are paper portfolios begun that day, worked out in the reference funds QQQ and GLD. They hold the momentum sleeve unless the name says 70/30 or 50/50.'}
             {' '}The fund lines are the funds you trade: VTI, QQQM and GLDM.
           </span>
         </div>
@@ -160,6 +162,19 @@ function Backtest({ b }) {
           <p className="sub">Simulated results are not a record of real trading and say nothing certain about the future.</p>
         </div>
       )}
+      {b.allocations && (
+        <div className="card stack">
+          <div>
+            <h2>Simulated target allocation, year by year</h2>
+            <span className="sub">{b.allocations.note}</span>
+          </div>
+          <AllocationChart bars steps={b.allocations.rows} label="Simulated target allocation by fund at each year’s final close" />
+          <details>
+            <summary>Table</summary>
+            <TargetTable rows={b.allocations.rows} first="Close" />
+          </details>
+        </div>
+      )}
       <div className="card stack">
         <div>
           <h2>Simulated growth, month by month</h2>
@@ -217,6 +232,7 @@ function Monthly({ b, p }) {
     }
     const cols = [
       { key: 'hhf2026', label: 'HHF2026', months: merged(sim.hhf2026, curve('HHF2026')) },
+      { key: 'legacy', label: 'Legacy, 70/30', months: merged(sim.legacy, curve('Legacy')) },
       { key: 'account', label: 'Your account', months: p ? fromPoints(p.points.map((x) => ({ date: x.date, value: x.index }))) : new Map() },
       b.minis && { key: 'minis', label: 'With QQQM and GLDM', months: fromReturns(b.minis.first, b.minis.returns) },
       { key: 'original', label: 'Original, 50/50', months: merged(sim.original, curve('Original')) },
@@ -245,7 +261,7 @@ function Monthly({ b, p }) {
       <div>
         <h2>Monthly returns</h2>
         <span className="sub">
-          One calendar year to a page. Through {monthName(lastSim)} these are the guide’s simulation (pages 31 to 33), after modeled trading costs and before tax.
+          One calendar year to a page. Through {monthName(lastSim)} these are the guide’s simulation (pages 35 to 37), after modeled trading costs and before tax.
           {' '}* QQQ and GLD, the reference funds, in the simulated months.
         </span>
       </div>

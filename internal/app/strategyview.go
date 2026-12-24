@@ -5,14 +5,17 @@ import (
 	"github.com/chinmay28/HHF/internal/market"
 	"github.com/chinmay28/HHF/internal/paper"
 	"github.com/chinmay28/HHF/internal/perf"
+	"github.com/chinmay28/HHF/internal/sleeve"
 	"github.com/chinmay28/HHF/internal/store"
 	"github.com/chinmay28/HHF/internal/strategy"
 )
 
 // Governance is the review the guide asks to be fixed before investing
-// (page 21): look again at whether the strategy earns its keep at the
+// (page 22): look again at whether the strategy earns its keep at the
 // earlier of 36 months or five completed model changes, by comparing the
-// account with simpler portfolios begun on the same day.
+// account with simpler portfolios begun on the same day. Only a change of
+// model counts toward the five: the momentum sleeve's launch and its
+// quarterly changes of winner do not.
 type Governance struct {
 	// Launch is the first transaction's date, or zero before there is one.
 	Launch day.Day `json:"launch"`
@@ -34,6 +37,10 @@ type Governance struct {
 	// comparison cannot be made yet. It is a recommendation to weigh,
 	// before taxes, and nothing here acts on it.
 	Status string `json:"status,omitempty"`
+	// StockSplit is set, once the review is due, if the account also
+	// trails the original strategy with equal stock weights: the guide's
+	// REVIEW_STOCK_SPLIT, a second thing to weigh.
+	StockSplit bool `json:"stockSplit,omitempty"`
 }
 
 // Check compares the account with one paper portfolio begun from cash on
@@ -56,18 +63,19 @@ const (
 )
 
 // reviewChecks are the portfolios the review compares the account with
-// (page 21), the deciding one first.
+// (page 22), the deciding one first.
 var reviewChecks = []struct{ key, tests string }{
 	{KeyCPIGuidedEqual, "The whole strategy. If the account ties or trails this, review a move to this simpler rule."},
-	{KeyOriginal, "The 70/30 stock mix. If the account trails this, review whether to restore equal stock weights."},
-	{KeyCPIGuided, "Switching between models, with the stock mix held the same."},
+	{KeyOriginal, "The larger Nasdaq-100 weight and the momentum sleeve together. If the account trails this, review the stock split."},
+	{KeyLegacy, "What the momentum sleeve adds to the 70/30 mix it replaced."},
+	{KeyCPIGuided, "Switching between models, with the momentum stock mix held the same."},
+	{KeyCPIGuidedLegacy, "Switching and the sleeve together, against one model at the 70/30 mix."},
 }
 
 // reviewStart is the first day of the first month that counts toward the
 // 36: the month the account was funded in, whatever the day. The guide's
-// January 4, 2027 launch is reviewed at the December 2029 month-end, and an
-// account funded on December 22, 2026 at the November 2029 month-end
-// (page 21).
+// account, funded in December 2026, is reviewed at the November 2029
+// month-end (page 22).
 func reviewStart(launch day.Day) day.Day {
 	y, m, _ := launch.Date()
 	return day.Of(y, m, 1)
@@ -126,6 +134,11 @@ func buildGovernance(doc store.Doc, d *Derived, res paper.Result, asOf day.Day) 
 		default:
 			g.Status = "simplify"
 		}
+		for _, c := range g.Checks {
+			if c.Key == KeyOriginal && c.Lead < 0 {
+				g.StockSplit = true
+			}
+		}
 	}
 	return g
 }
@@ -145,6 +158,12 @@ type StrategyView struct {
 	CPI        map[string]float64   `json:"cpi"`
 	Governance Governance           `json:"governance"`
 	GoldSteps  [5]strategy.GoldStep `json:"goldSteps"`
+	// Sleeve is the momentum sleeve: every ranking so far, the candidates
+	// in the order a tie is settled, and the next quarter-end they are
+	// ranked at with the open that ranking is traded on.
+	Sleeve     sleeve.Timeline      `json:"sleeve"`
+	Candidates []strategy.Candidate `json:"candidates"`
+	NextRank   strategy.MonthEnd    `json:"nextRank"`
 }
 
 // BuildStrategy assembles the strategy screen as of a date.
@@ -164,6 +183,15 @@ func BuildStrategy(doc store.Doc, asOf day.Day) (StrategyView, error) {
 		CPI:        map[string]float64{},
 		Governance: buildGovernance(doc, d, res, asOf),
 		GoldSteps:  strategy.GoldSteps,
+		Sleeve:     Sleeve(doc, asOf),
+		Candidates: strategy.Candidates,
+		NextRank:   strategy.NextQuarterEnd(asOf),
+	}
+	// A quarter-end already ranked is not the next one.
+	if n := len(v.Sleeve.Decisions); n > 0 {
+		if last := v.Sleeve.Decisions[n-1]; last.Close == v.NextRank.Close && last.Missing == "" {
+			v.NextRank = strategy.NextQuarterEnd(last.Close.Add(1))
+		}
 	}
 	for k, level := range paper.Default().CPI {
 		v.CPI[k] = level

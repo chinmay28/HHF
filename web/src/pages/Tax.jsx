@@ -199,7 +199,7 @@ function Simulator({ t, asOf }) {
 }
 
 // Budget is the guide's page on how taxes can absorb the advantage: the
-// stock mix's lead in its backtest is small, and extra short-term gains
+// momentum sleeve's lead in its backtest is modest, and extra short-term gains
 // realized in a year can cost more in tax than that lead is worth.
 function Budget({ t }) {
   const b = t.budget
@@ -208,11 +208,11 @@ function Budget({ t }) {
     <div className="card">
       <h2>What tax can absorb</h2>
       <span className="sub">
-        In the guide’s 2017–2026 test, the 70% Nasdaq-100 and 30% VTI stock mix led the version it replaced, VLUE and MTUM, by 0.354 points a year before tax.
+        In the guide’s 2005–2026 test, the portfolio with the momentum sleeve led the 70/30 stock mix it replaced by about 1.3 points a year before tax ($1,304 on $100,000).
         Extra gains realized short-term have a tax price to set against that.
       </span>
       <div className="tiles">
-        <Tile label="That lead on this account, a year" value={money0(b.lead)} note="0.354% of the account, before tax" />
+        <Tile label="That lead on this account, a year" value={money0(b.lead)} note="1.304% of the account, before tax" />
         <Tile label="Short-term gain that would use it up" value={money0(b.breakEvenShortGain)} note={`extra gain taxed at ${pct(t.shortRate, 1)}`} />
         <Tile label="Gain made short-term instead of long" value={money0(b.breakEvenReclassified)} note={`at the ${pct(t.profile.ordinary - t.profile.longTerm, 1)} rate difference`} />
       </div>

@@ -11,6 +11,7 @@ import (
 	"github.com/chinmay28/HHF/internal/day"
 	"github.com/chinmay28/HHF/internal/dec"
 	"github.com/chinmay28/HHF/internal/ledger"
+	"github.com/chinmay28/HHF/internal/market"
 	"github.com/chinmay28/HHF/internal/paper"
 	"github.com/chinmay28/HHF/internal/perf"
 	"github.com/chinmay28/HHF/internal/prices"
@@ -41,10 +42,12 @@ func mustAdd(t *testing.T, doc *store.Doc, txns ...ledger.Txn) {
 	}
 }
 
-// launched is the guide's page-10 example: $20,000 into WeeklyRatio's
-// 90% stocks, 5% gold and 5% BOXX at the January 4, 2027 open, which is
-// 27% VTI and 63% QQQM. With no prices on file the models stand at the
-// manual's snapshot, where WeeklyRatio is selected at that target.
+// launched is an account from before the momentum sleeve: $20,000 into
+// WeeklyRatio's 90% stocks, 5% gold and 5% BOXX at the January 4, 2027
+// open, as 27% VTI and 63% QQQM. The target has since become 4.5% VTI,
+// 63% QQQM and 22.5% QUAL, so the account is off it by the sleeve. With no
+// prices on file the models stand at the manual's snapshot, where
+// WeeklyRatio is selected.
 func launched(t *testing.T) store.Doc {
 	t.Helper()
 	doc := store.NewDoc()
@@ -56,6 +59,27 @@ func launched(t *testing.T) store.Doc {
 		buy("2027-01-04", "BOXX", "8", "125"),
 	)
 	return doc
+}
+
+// withCandidates files what a momentum ranking reads and the observation
+// log does not hold: SOXX, XLK and QUAL from June 2026 through 2027, and
+// VTI and QQQ for the months before the log begins. QUAL climbs 0.15% a
+// session, SOXX is flat and XLK sags, so QUAL stays the winner at every
+// quarter-end unless a test files something else on top.
+func withCandidates(doc *store.Doc) {
+	seed := paper.Default().Date
+	qual, xlk := 40.0, 260.0
+	for d := market.OnOrAfter(dd("2026-06-01")); d <= dd("2027-12-31"); d = market.Next(d) {
+		qual *= 1.0015
+		xlk *= 0.9995
+		doc.Prices.Upsert("QUAL", prices.Bar{Date: d, Close: qual})
+		doc.Prices.Upsert("XLK", prices.Bar{Date: d, Close: xlk})
+		doc.Prices.Upsert("SOXX", prices.Bar{Date: d, Close: 300})
+		if d <= seed {
+			doc.Prices.Upsert("VTI", prices.Bar{Date: d, Close: 359.8})
+			doc.Prices.Upsert("QQQ", prices.Bar{Date: d, Close: 677.9})
+		}
+	}
 }
 
 // withYear files the paper package's invented 2027 (scenario b), in which
@@ -77,6 +101,7 @@ func withYear(t *testing.T, doc *store.Doc) {
 	for ref, trade := range map[string]string{"QQQ": "QQQM", "GLD": "GLDM"} {
 		doc.Prices.Upsert(trade, doc.Prices[ref]...)
 	}
+	withCandidates(doc)
 }
 
 func alertTexts(o Overview) string {
@@ -131,7 +156,7 @@ func TestOverviewOfANewRecord(t *testing.T) {
 	// With the year-end on file, the first purchase is called for.
 	withYear(t, &doc)
 	o, _ = BuildOverview(doc, dd("2027-01-02"))
-	if len(o.Alerts) != 1 || o.Alerts[0].Level != "action" || !strings.Contains(o.Alerts[0].Text, "First purchase at the 2027-01-04 open: WeeklyRatio is selected. Its target is 27% VTI, 63% QQQM, 5% GLDM, 5% BOXX.") {
+	if len(o.Alerts) != 1 || o.Alerts[0].Level != "action" || !strings.Contains(o.Alerts[0].Text, "First purchase at the 2027-01-04 open: WeeklyRatio is selected. Its target is 4.5% VTI, 63% QQQM, 22.5% QUAL, 5% GLDM, 5% BOXX.") {
 		t.Errorf("alerts:\n%s", alertTexts(o))
 	}
 }
@@ -145,7 +170,7 @@ func TestOverviewFollowsTheModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(alertTexts(o), "action/rebalance: Switch to CPIGuided at the 2027-07-01 open") || !strings.Contains(alertTexts(o), "Reset to 30% VTI, 70% QQQM.") {
+	if !strings.Contains(alertTexts(o), "action/rebalance: Switch to CPIGuided at the 2027-07-01 open") || !strings.Contains(alertTexts(o), "Reset to 5% VTI, 70% QQQM, 25% QUAL.") {
 		t.Errorf("alerts:\n%s", alertTexts(o))
 	}
 	if o.Active.Model != strategy.CPIGuided || o.Active.Since != dd("2027-06-30") {
@@ -156,7 +181,7 @@ func TestOverviewFollowsTheModels(t *testing.T) {
 	for _, h := range o.Holdings {
 		rows[h.Symbol] = h.Target
 	}
-	if rows["VTI"] != 30 || rows["QQQM"] != 70 || rows["GLDM"] != 0 || rows["BOXX"] != 0 {
+	if rows["VTI"] != 5 || rows["QQQM"] != 70 || rows["QUAL"] != 25 || rows["GLDM"] != 0 || rows["BOXX"] != 0 {
 		t.Errorf("targets = %v", rows)
 	}
 	// Once the open has passed there is nothing pending.
@@ -191,14 +216,19 @@ func TestOverviewAfterLaunch(t *testing.T) {
 	if o.NetDeposits != n("20000") || o.TotalGain != n("-60") || o.Unrealized != n("-60") {
 		t.Errorf("gain: net deposits %v total %v unrealized %v", o.NetDeposits, o.TotalGain, o.Unrealized)
 	}
-	if len(o.Holdings) != 4 || o.Holdings[0].Symbol != "VTI" || o.Holdings[3].Symbol != "BOXX" {
+	// The eight funds' order: VTI, QQQM, the winner, gold, defense. QUAL
+	// is the winner and is not held, so it has a row for its target.
+	if len(o.Holdings) != 5 || o.Holdings[0].Symbol != "VTI" || o.Holdings[2].Symbol != "QUAL" || o.Holdings[4].Symbol != "BOXX" {
 		t.Fatalf("holdings = %+v", o.Holdings)
 	}
-	vti, gld := o.Holdings[0], o.Holdings[2]
-	if vti.PriceFromTrade || vti.Value != n("5550") || vti.Gain != n("150") || vti.Target != 27 || o.Holdings[1].Target != 63 {
+	if q := o.Holdings[2]; o.Active.Winner != "QUAL" || q.Target != 22.5 || q.Shares != 0 || q.Drift != -22.5 {
+		t.Errorf("the sleeve: winner %q, QUAL = %+v", o.Active.Winner, q)
+	}
+	vti, gld := o.Holdings[0], o.Holdings[3]
+	if vti.PriceFromTrade || vti.Value != n("5550") || vti.Gain != n("150") || vti.Target != 4.5 || o.Holdings[1].Target != 63 {
 		t.Errorf("VTI = %+v", vti)
 	}
-	if !within(vti.Weight, 100*5550.0/19940, 1e-9) || !within(vti.Drift, vti.Weight-27, 1e-9) {
+	if !within(vti.Weight, 100*5550.0/19940, 1e-9) || !within(vti.Drift, vti.Weight-4.5, 1e-9) {
 		t.Errorf("VTI weight %v drift %v", vti.Weight, vti.Drift)
 	}
 	if !gld.PriceFromTrade || gld.Price != 333 {
@@ -226,11 +256,11 @@ func TestOverviewAddsARowForAnUnheldTargetFund(t *testing.T) {
 	for _, h := range o.Holdings {
 		syms = append(syms, h.Symbol)
 	}
-	if strings.Join(syms, ",") != "VTI,QQQM,GLDM,BOXX" {
+	if strings.Join(syms, ",") != "VTI,QQQM,QUAL,GLDM,BOXX" {
 		t.Errorf("rows = %v", syms)
 	}
-	if o.Holdings[1].Shares != 0 || o.Holdings[1].Drift != -63 {
-		t.Errorf("QQQM row = %+v", o.Holdings[1])
+	if o.Holdings[1].Shares != 0 || o.Holdings[1].Drift != -63 || o.Holdings[2].Drift != -22.5 {
+		t.Errorf("QQQM and QUAL rows = %+v", o.Holdings[1:3])
 	}
 }
 
@@ -328,7 +358,7 @@ func TestTaxReport(t *testing.T) {
 	if !within(r.ShortRate, 0.521, 1e-9) || !within(r.CollectibleRate, 0.431, 1e-9) {
 		t.Errorf("rates = %v %v", r.ShortRate, r.CollectibleRate)
 	}
-	// The guide's 0.354-point lead on the account's value, and the extra
+	// The guide's 1.304-point lead on the account's value, and the extra
 	// short-term gain whose tax would use it up (page 22).
 	value := r.Budget.Lead.Float() / HistoricalLead
 	if !within(value, 20000, 1500) || !within(r.Budget.BreakEvenShortGain.Float(), r.Budget.Lead.Float()/0.521, 0.01) || r.NextCycle.Close != dd("2027-06-11") {
@@ -369,19 +399,22 @@ func TestRebalance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Model != strategy.WeeklyRatio || v.Problem != "" || len(v.Lines) != 4 {
+	if v.Model != strategy.WeeklyRatio || v.Problem != "" || len(v.Lines) != 5 {
 		t.Fatalf("view = %+v", v)
 	}
-	if v.Target != (strategy.Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}) {
+	if v.Target != (strategy.Ticket{VTI: 4.5, QQQM: 63, QUAL: 22.5, GLDM: 5, BOXX: 5}) {
 		t.Errorf("target = %+v", v.Target)
 	}
-	if v.Lines[0].Delta != n("5400") || v.Lines[0].Shares != n("15") || v.Lines[1].Delta != n("12600") || v.Lines[1].Shares != 0 {
+	if v.Lines[2].Symbol != "QUAL" || v.Lines[2].Delta != n("4500") {
+		t.Errorf("the winner's line = %+v", v.Lines[2])
+	}
+	if v.Lines[0].Delta != n("900") || v.Lines[0].Shares != n("2.5") || v.Lines[1].Delta != n("12600") || v.Lines[1].Shares != 0 {
 		t.Errorf("VTI has a price and QQQ does not: %+v", v.Lines[:2])
 	}
 
 	// After launch, a switch to CPIGuided at 80% stocks sells BOXX outright.
 	doc = launched(t)
-	target := strategy.Invest(strategy.SplitStocks(80))
+	target := strategy.Invest(strategy.SplitStocks(80), "")
 	v, err = BuildRebalance(doc, dd("2027-02-01"), &target, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -417,7 +450,7 @@ func TestRebalance(t *testing.T) {
 	// a model's own, with the stock funds equal.
 	bad := strategy.Ticket{VTI: 40, QQQM: 40, GLDM: 20}
 	v, _ = BuildRebalance(doc, dd("2027-02-01"), &bad, 0)
-	if !strings.Contains(v.Problem, "70% QQQM and 30% VTI") || len(v.Lines) == 0 {
+	if !strings.Contains(v.Problem, "70% QQQM, 5% VTI and 25% in one momentum winner") || len(v.Lines) == 0 {
 		t.Errorf("problem = %q", v.Problem)
 	}
 
@@ -429,7 +462,7 @@ func TestRebalanceTaxAndWashWarnings(t *testing.T) {
 	doc.Prices.Upsert("VTI", prices.Bar{Date: dd("2027-02-19"), Close: 400})
 	doc.Prices.Upsert("QQQM", prices.Bar{Date: dd("2027-02-19"), Close: 600})
 	doc.Prices.Upsert("GLDM", prices.Bar{Date: dd("2027-02-19"), Close: 300})
-	target := strategy.Invest(strategy.SplitStocks(80))
+	target := strategy.Invest(strategy.SplitStocks(80), "")
 	v, err := BuildRebalance(doc, dd("2027-02-19"), &target, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -461,14 +494,14 @@ func TestPerformanceAgainstTheModels(t *testing.T) {
 	for _, c := range p.Curves {
 		curves[c.Key] = c
 	}
-	for _, k := range []string{KeyHHF2026, KeyOriginal, KeyCPIGuided, KeyWeeklyRatio, KeyCPIGuidedEqual, "VTI", "mix-50-50"} {
+	for _, k := range []string{KeyHHF2026, KeyLegacy, KeyOriginal, KeyCPIGuided, KeyWeeklyRatio, KeyCPIGuidedLegacy, KeyCPIGuidedEqual, "VTI", "mix-50-50"} {
 		if _, ok := curves[k]; !ok {
 			t.Fatalf("no %s curve", k)
 		}
 	}
 	// The paper portfolios come first, in the guide's order.
-	if p.Curves[0].Key != KeyHHF2026 || p.Curves[1].Key != KeyOriginal || p.Curves[4].Key != KeyCPIGuidedEqual {
-		t.Errorf("order = %s, %s, ... %s", p.Curves[0].Key, p.Curves[1].Key, p.Curves[4].Key)
+	if p.Curves[0].Key != KeyHHF2026 || p.Curves[1].Key != KeyLegacy || p.Curves[6].Key != KeyCPIGuidedEqual {
+		t.Errorf("order = %s, %s, ... %s", p.Curves[0].Key, p.Curves[1].Key, p.Curves[6].Key)
 	}
 	// Each begins at the account's own first open, at 100, and its curve
 	// is the paper portfolio's growth since.
@@ -545,8 +578,8 @@ func TestGovernance(t *testing.T) {
 	if g.Switches != 1 || g.Due || g.Status != "" {
 		t.Errorf("after the switch = %+v", g)
 	}
-	// The three comparisons of the review, the deciding one first.
-	if len(g.Checks) != 3 || g.Checks[0].Key != KeyCPIGuidedEqual || g.Checks[1].Key != KeyOriginal || g.Checks[2].Key != KeyCPIGuided {
+	// The five comparisons of the review, the deciding one first.
+	if len(g.Checks) != 5 || g.Checks[0].Key != KeyCPIGuidedEqual || g.Checks[1].Key != KeyOriginal || g.Checks[2].Key != KeyLegacy || g.Checks[3].Key != KeyCPIGuided || g.Checks[4].Key != KeyCPIGuidedLegacy {
 		t.Fatalf("checks = %+v", g.Checks)
 	}
 	for _, c := range g.Checks {
@@ -843,7 +876,7 @@ func TestStartingBeforeTheGuidesLaunch(t *testing.T) {
 		t.Fatalf("curves = %+v", p.Curves)
 	}
 	g := gov("2027-01-29")
-	if len(g.Checks) != 3 || g.Checks[0].AsOf != dd("2027-01-29") {
+	if len(g.Checks) != 5 || g.Checks[0].AsOf != dd("2027-01-29") {
 		t.Errorf("checks = %+v", g.Checks)
 	}
 }
@@ -869,7 +902,8 @@ func TestReferenceFundsAlreadyHeld(t *testing.T) {
 	doc := store.NewDoc()
 	mustAdd(t, &doc,
 		ledger.Txn{Date: dd("2027-01-04"), Kind: ledger.Deposit, Amount: n("20000")},
-		buy("2027-01-04", "VTI", "15", "360"),
+		buy("2027-01-04", "VTI", "2.5", "360"),
+		buy("2027-01-04", "QUAL", "90", "50"),
 		buy("2027-01-04", "QQQ", "21", "600"),
 		buy("2027-01-04", "GLD", "3", "333"),
 		buy("2027-01-04", "BOXX", "8", "125"),
@@ -884,7 +918,7 @@ func TestReferenceFundsAlreadyHeld(t *testing.T) {
 		rows = append(rows, h.Symbol)
 		target[h.Symbol] = h.Target
 	}
-	if strings.Join(rows, ",") != "VTI,QQQ,GLD,BOXX" || target["QQQ"] != 63 || target["GLD"] != 5 {
+	if strings.Join(rows, ",") != "VTI,QQQ,QUAL,GLD,BOXX" || target["QQQ"] != 63 || target["GLD"] != 5 {
 		t.Errorf("rows = %v, targets = %v", rows, target)
 	}
 	v, err := BuildRebalance(doc, dd("2027-01-04"), nil, 0)
@@ -923,5 +957,88 @@ func TestReferenceFundsAlreadyHeld(t *testing.T) {
 	}
 	if target["QQQM"] != 63 || target["QQQ"] != 0 || target["GLD"] != 5 {
 		t.Errorf("targets with both held = %v", target)
+	}
+}
+
+// The momentum sleeve through the app: the launch, a quarter-end that keeps
+// the winner, one that moves it, and one whose prices are missing.
+func TestMomentumSleeve(t *testing.T) {
+	doc := launched(t)
+	doc.Txns[0].Date = dd("2026-12-22")
+	withYear(t, &doc)
+
+	// Before the December 23 ranking there is no winner: the mix is 70/30.
+	o, _ := BuildOverview(doc, dd("2026-12-22"))
+	if o.Active.Winner != "" || o.Active.Target != (strategy.Ticket{VTI: 27, QQQM: 63, GLDM: 5, BOXX: 5}) {
+		t.Errorf("December 22: %+v", o.Active)
+	}
+	// From it, QUAL holds the sleeve: the guide's December 24 target.
+	o, _ = BuildOverview(doc, dd("2026-12-24"))
+	if o.Active.Winner != "QUAL" || o.Active.Target != (strategy.Ticket{VTI: 4.5, QQQM: 63, QUAL: 22.5, GLDM: 5, BOXX: 5}) {
+		t.Errorf("December 24: %+v", o.Active)
+	}
+	if msg := o.Active.Target.Check(); msg != "" {
+		t.Errorf("the December 24 target fails the audit: %s", msg)
+	}
+
+	// December 31 is a ranking as well as a month-end. QUAL leads again,
+	// so there is nothing to trade on January 4.
+	v, err := BuildStrategy(doc, dd("2026-12-31"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Sleeve.Decisions) != 2 || !v.Sleeve.Decisions[0].Launch || v.NextRank.Close != dd("2027-03-31") || len(v.Candidates) != 5 {
+		t.Fatalf("sleeve = %+v, next rank %+v", v.Sleeve, v.NextRank)
+	}
+	q := v.Sleeve.Decisions[1]
+	if q.Close != dd("2026-12-31") || q.Effective != dd("2027-01-04") || q.Winner != "QUAL" || q.Changed || q.Missing != "" || len(q.Ranking) != 5 || q.Ranking[0].Trade != "QUAL" {
+		t.Errorf("December 31 ranking = %+v", q)
+	}
+	if p := v.Models.Pending; p == nil || p.Action != paper.Hold || p.Winner != "QUAL" || p.WinnerChanged {
+		t.Errorf("pending = %+v", p)
+	}
+
+	// SOXX then doubles over the first quarter, and takes the sleeve at
+	// the April 1 open. Neither model's target changes: it is a rotation.
+	price := 300.0
+	for d := market.Next(dd("2026-12-31")); d <= dd("2027-12-31"); d = market.Next(d) {
+		if d <= dd("2027-03-31") {
+			price *= 1.012
+		}
+		doc.Prices.Upsert("SOXX", prices.Bar{Date: d, Close: price})
+	}
+	o, _ = BuildOverview(doc, dd("2027-03-31"))
+	if o.Active.Winner != "SOXX" || o.Active.Target.SOXX == 0 || o.Active.Target.QUAL != 0 {
+		t.Errorf("March 31: %+v", o.Active)
+	}
+	if p := o.Models.Pending; p == nil || p.Action != paper.Rotate || p.Winner != "SOXX" || !p.WinnerChanged || p.Invest != o.Active.Target {
+		t.Errorf("pending = %+v", o.Models.Pending)
+	}
+	if !strings.Contains(alertTexts(o), "action/rebalance: The 2027-03-31 ranking moves the momentum sleeve to SOXX. WeeklyRatio stays selected.") {
+		t.Errorf("alerts:\n%s", alertTexts(o))
+	}
+	// The winner is frozen for the quarter: nothing moves in May.
+	o, _ = BuildOverview(doc, dd("2027-05-28"))
+	if o.Active.Winner != "SOXX" || strings.Contains(alertTexts(o), "momentum sleeve") {
+		t.Errorf("May 28: %+v\n%s", o.Active, alertTexts(o))
+	}
+	// A change of winner is not a change of model, and does not count
+	// toward the review's five.
+	v, _ = BuildStrategy(doc, dd("2027-04-05"))
+	if v.Governance.Switches != 0 {
+		t.Errorf("switches after a rotation = %d", v.Governance.Switches)
+	}
+	// The paper portfolio that holds the sleeve ran through the rotation.
+	res := Models(doc, dd("2027-04-05"))
+	if last := res.Marks[len(res.Marks)-1]; res.SleeveHalt != nil || last.Funded == nil || !(last.Funded.HHF2026 > 0) || last.Funded.HHF2026 == last.Funded.Legacy {
+		t.Errorf("funded = %+v, halt %+v", last.Funded, res.SleeveHalt)
+	}
+
+	// With one of XLK's closes gone the June ranking cannot be made: SOXX
+	// stays, and the overview says what is missing.
+	doc.Prices.Delete("XLK", dd("2027-05-12"))
+	o, _ = BuildOverview(doc, dd("2027-06-30"))
+	if o.Active.Winner != "SOXX" || !strings.Contains(alertTexts(o), "action/prices: The 2027-06-30 momentum ranking cannot be made: XLK has no close on file for 2027-05-12") {
+		t.Errorf("June 30: %+v\n%s", o.Active, alertTexts(o))
 	}
 }
